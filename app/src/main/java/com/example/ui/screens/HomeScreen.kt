@@ -593,6 +593,7 @@ fun HomeScreen(
         MovieDetailDialog(
             item = movie,
             onPlay = { onPlay(movie); selectedMovie = null },
+            onToggleFavorite = onToggleFavorite,
             onDismiss = { selectedMovie = null }
         )
     }
