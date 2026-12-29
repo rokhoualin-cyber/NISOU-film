@@ -551,7 +551,10 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(favorites, key = { it.id }) { item ->
-                                MoviePosterCard(item, { selectedMovie = it }, onToggleFavorite, Modifier.width(148.dp))
+                                MoviePosterCard(item, { selected ->
+                                    if (selected.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = selected
+                                    else onPlay(selected)
+                                }, onToggleFavorite, Modifier.width(148.dp))
                             }
                         }
                     }
