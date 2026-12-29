@@ -68,6 +68,7 @@ import com.example.ui.components.EditorialFeatureRow
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaTileCard
 import com.example.ui.components.MoviePosterCard
+import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.SectionTitleRow
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.EmeraldAbyss
