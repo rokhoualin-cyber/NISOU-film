@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -55,6 +57,7 @@ import com.example.ui.theme.SilverHairline
 fun MovieDetailDialog(
     item: MediaItemUi,
     onPlay: () -> Unit,
+    onToggleFavorite: (MediaItemUi) -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(
@@ -175,8 +178,29 @@ fun MovieDetailDialog(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Button(
-                        onClick = onPlay,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { onToggleFavorite(item) },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(RoyalSurface)
+                                .border(1.dp, GoldPrimary.copy(alpha = 0.6f), CircleShape)
+                                .tvFocusRing(CircleShape)
+                                .testTag("movie_detail_favorite_button")
+                        ) {
+                            Icon(
+                                imageVector = if (item.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = "Toggle favorite",
+                                tint = if (item.isFavorite) GoldBright else SilverBright
+                            )
+                        }
+                        Button(
+                            onClick = onPlay,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = GoldPrimary,
                             contentColor = RoyalMidnight
@@ -191,6 +215,7 @@ fun MovieDetailDialog(
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("WATCH NOW", fontWeight = FontWeight.ExtraBold)
+                        }
                     }
                 }
             }
