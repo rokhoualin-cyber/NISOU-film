@@ -302,7 +302,10 @@ fun CatalogScreen(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
                                     items(filteredItems.take(14), key = { "pop_${it.id}" }) { item ->
-                                        MoviePosterCard(item, { selectedMovie = it }, onToggleFavorite, Modifier.width(150.dp))
+                                        MoviePosterCard(item, { selected ->
+                                            if (selected.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = selected
+                                            else onPlay(selected)
+                                        }, onToggleFavorite, Modifier.width(150.dp))
                                     }
                                 }
                             }
@@ -325,7 +328,10 @@ fun CatalogScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             rowItems.forEach { item ->
-                                MoviePosterCard(item, { selectedMovie = it }, onToggleFavorite, Modifier.weight(1f))
+                                MoviePosterCard(item, { selected ->
+                                    if (selected.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = selected
+                                    else onPlay(selected)
+                                }, onToggleFavorite, Modifier.weight(1f))
                             }
                             repeat(3 - rowItems.size) {
                                 Spacer(Modifier.weight(1f))
