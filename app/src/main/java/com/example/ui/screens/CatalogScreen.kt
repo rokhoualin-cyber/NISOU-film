@@ -289,10 +289,10 @@ fun CatalogScreen(
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
-                                    items(filteredItems.take(12), key = { "pop_${it.id}" }) { item ->
-                                        MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.width(134.dp))
+                                    items(filteredItems.take(14), key = { "pop_${it.id}" }) { item ->
+                                        MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.width(150.dp))
                                     }
                                 }
                             }
@@ -425,7 +425,7 @@ private fun SectionHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (featuredItem != null) 216.dp else 148.dp)
+            .height(if (featuredItem == null) 156.dp else if (section == AppSection.MOVIES || section == AppSection.CINEMA) 292.dp else 216.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(24.dp))
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
@@ -489,6 +489,15 @@ private fun SectionHeroBanner(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (section == AppSection.MOVIES || section == AppSection.CINEMA) {
+                Text(
+                    text = "NISOU ORIGINALS  ·  PREMIUM CINEMA",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = GoldBright,
+                    maxLines = 1
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -521,7 +530,9 @@ private fun SectionHeroBanner(
 
             Text(
                 text = featuredItem?.title ?: stringResource(section.titleRes),
-                style = MaterialTheme.typography.headlineMedium,
+                style = if (section == AppSection.MOVIES || section == AppSection.CINEMA) {
+                    MaterialTheme.typography.headlineLarge
+                } else MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = SilverBright,
                 maxLines = 2,
