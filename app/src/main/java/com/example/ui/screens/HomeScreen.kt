@@ -327,7 +327,10 @@ fun HomeScreen(
                             when {
                                 featuredItem != null -> {
                                     Button(
-                                        onClick = { onPlay(featuredItem) },
+                                        onClick = {
+                                            if (featuredItem.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = featuredItem
+                                            else onPlay(featuredItem)
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = RoyalMidnight),
                                         shape = RoundedCornerShape(999.dp),
                                         modifier = Modifier
