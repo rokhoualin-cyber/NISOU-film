@@ -180,7 +180,11 @@ fun CatalogScreen(
                 isSyncing = isSyncing,
                 previewPainter = previewPainter,
                 onRefresh = onRefreshSection,
-                onPlay = onPlay,
+                onPlay = { item ->
+                    if ((section == AppSection.MOVIES || section == AppSection.CINEMA) && item.mediaType == com.example.core.model.MediaType.MOVIE) {
+                        selectedMovie = item
+                    } else onPlay(item)
+                },
                 onToggleFavorite = onToggleFavorite
             )
             val emptyDesc = when (section) {
@@ -212,7 +216,11 @@ fun CatalogScreen(
             isSyncing = isSyncing,
             previewPainter = previewPainter,
             onRefresh = onRefreshSection,
-            onPlay = onPlay,
+            onPlay = { item ->
+                    if ((section == AppSection.MOVIES || section == AppSection.CINEMA) && item.mediaType == com.example.core.model.MediaType.MOVIE) {
+                        selectedMovie = item
+                    } else onPlay(item)
+                },
             onToggleFavorite = onToggleFavorite
         )
 
