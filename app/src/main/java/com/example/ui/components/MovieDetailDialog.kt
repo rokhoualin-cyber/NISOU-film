@@ -31,8 +31,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +63,9 @@ fun MovieDetailDialog(
     onToggleFavorite: (MediaItemUi) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val watchFocusRequester = FocusRequester()
+    LaunchedEffect(Unit) { watchFocusRequester.requestFocus() }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -208,6 +214,7 @@ fun MovieDetailDialog(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .focusRequester(watchFocusRequester)
                                 .height(54.dp)
                                 .tvFocusRing(RoundedCornerShape(999.dp))
                                 .testTag("movie_detail_watch_button")
