@@ -1,0 +1,6 @@
+{
+  "name": "NISOU4K",
+  "description": "Smart 4K/8K entertainment & IPTV player for Android Phone, Tablet, and TV with Xtream Codes, M3U/M3U8, Stalker Portal, Media3 playback, Arabic/French/English RTL UI, and Smart Hub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

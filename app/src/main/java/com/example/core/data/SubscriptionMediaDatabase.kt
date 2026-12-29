@@ -1,0 +1,127 @@
+package com.example.core.data
+
+import androidx.paging.PagingSource
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
+
+@Entity(
+    tableName = "media_items",
+    indices = [
+        Index(value = ["sectionTag"]),
+        Index(value = ["mediaType"]),
+        Index(value = ["languageTag"]),
+        Index(value = ["isFavorite"]),
+        Index(value = ["lastWatchedMs"])
+    ]
+)
+data class MediaItemEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val streamUrl: String,
+    val logoUrl: String = "",
+    val category: String = "",
+    val sectionTag: String = "LIVE_TV",
+    val languageTag: String = "INT",
+    val mediaType: String = "LIVE",
+    val year: Int? = null,
+    val subtitleUrl: String? = null,
+    val allowsDownload: Boolean = false,
+    val isFavorite: Boolean = false,
+    val resumePositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val lastWatchedMs: Long = 0L
+)
+
+@Dao
+interface MediaItemDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(items: List<MediaItemEntity>)
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE mediaType = :mediaType")
+    suspend fun countByType(mediaType: String): Int
+
+    @Query("SELECT COUNT(*) FROM media_items")
+    suspend fun totalCount(): Int
+
+    @Query("SELECT * FROM media_items WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): MediaItemEntity?
+
+    @Query("SELECT * FROM media_items WHERE sectionTag = :section ORDER BY isFavorite DESC, title ASC")
+    fun pagingBySection(section: String): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE mediaType = :type ORDER BY isFavorite DESC, title ASC")
+    fun pagingByMediaType(type: String): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE languageTag = :lang ORDER BY isFavorite DESC, title ASC")
+    fun pagingByLanguage(lang: String): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE isFavorite = 1 ORDER BY title ASC")
+    fun pagingFavorites(): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE lastWatchedMs > 0 ORDER BY lastWatchedMs DESC")
+    fun pagingHistory(): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE resumePositionMs > 0 AND mediaType != 'LIVE' ORDER BY lastWatchedMs DESC")
+    fun pagingContinueWatching(): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE allowsDownload = 1 ORDER BY title ASC")
+    fun pagingDownloadable(): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items ORDER BY isFavorite DESC, lastWatchedMs DESC LIMIT :limit")
+    fun observeRecentOrFeatured(limit: Int = 20): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE isFavorite = 1 ORDER BY title ASC LIMIT :limit")
+    fun observeFavorites(limit: Int = 20): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE resumePositionMs > 0 AND mediaType != 'LIVE' ORDER BY lastWatchedMs DESC LIMIT :limit")
+    fun observeContinueWatching(limit: Int = 15): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE lastWatchedMs > 0 ORDER BY lastWatchedMs DESC LIMIT :limit")
+    fun observeHistory(limit: Int = 20): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE mediaType = 'LIVE' ORDER BY isFavorite DESC, title ASC LIMIT :limit")
+    fun observeLivePreview(limit: Int = 20): Flow<List<MediaItemEntity>>
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE (:query = '' OR title LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%')
+          AND (:langFilter = '' OR languageTag = :langFilter)
+          AND (:sectionFilter = '' OR sectionTag = :sectionFilter)
+          AND (:yearFilter = 0 OR year = :yearFilter)
+        ORDER BY isFavorite DESC, lastWatchedMs DESC, title ASC
+        LIMIT 120
+        """
+    )
+    fun search(
+        query: String,
+        langFilter: String,
+        sectionFilter: String,
+        yearFilter: Int
+    ): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE sectionTag IN (:preferredSections) ORDER BY isFavorite DESC, year DESC LIMIT :limit")
+    fun observeBySections(preferredSections: List<String>, limit: Int = 20): Flow<List<MediaItemEntity>>
+
+    @Query("UPDATE media_items SET isFavorite = :fav WHERE id = :id")
+    suspend fun setFavorite(id: String, fav: Boolean)
+
+    @Query("UPDATE media_items SET resumePositionMs = :posMs, durationMs = :durMs, lastWatchedMs = :watchedAt WHERE id = :id")
+    suspend fun updateWatchProgress(id: String, posMs: Long, durMs: Long, watchedAt: Long)
+
+    @Query("DELETE FROM media_items")
+    suspend fun clearAll()
+}
+
+@Database(entities = [MediaItemEntity::class], version = 1, exportSchema = false)
+abstract class SubscriptionMediaDatabase : RoomDatabase() {
+    abstract fun mediaItemDao(): MediaItemDao
+}

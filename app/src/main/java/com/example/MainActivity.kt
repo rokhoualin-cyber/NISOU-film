@@ -1,0 +1,72 @@
+package com.example
+
+import android.app.PictureInPictureParams
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.navigation.NisouAppRoot
+import com.example.ui.screens.SplashScreen
+import com.example.ui.theme.Nisou4kTheme
+import com.example.ui.viewmodel.MainViewModel
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var viewModel: MainViewModel
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        val app = application as Nisou4kApp
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return MainViewModel(app, app.container) as T
+            }
+        }
+        viewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
+
+        setContent {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            var showSplash by remember { mutableStateOf(true) }
+
+            Nisou4kTheme(
+                language = settings.language,
+                backdropStyle = settings.backdropStyle
+            ) {
+                Crossfade(targetState = showSplash, label = "nisou_splash_crossfade") { splash ->
+                    if (splash) {
+                        SplashScreen(onFinished = { showSplash = false })
+                    } else {
+                        NisouAppRoot(
+                            viewModel = viewModel,
+                            onRequestPip = { tryEnterPip() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun tryEnterPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+}

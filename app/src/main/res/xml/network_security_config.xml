@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Allow intentional HTTP IPTV panel & playlist connections (many Xtream/Stalker/M3U
+        servers serve plain HTTP on custom ports) while strictly enforcing system TLS
+        certificate validation for all HTTPS traffic. Never trust all certificates.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

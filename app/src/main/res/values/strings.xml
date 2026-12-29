@@ -1,0 +1,148 @@
+<resources>
+    <string name="app_name">NISOU4K</string>
+    <string name="tagline">Smart 4K / 8K Entertainment</string>
+
+    <!-- Sections (All 20) -->
+    <string name="sec_home">Home</string>
+    <string name="sec_live_tv">Live TV</string>
+    <string name="sec_movies">Movies</string>
+    <string name="sec_series">Series</string>
+    <string name="sec_sports">Sports</string>
+    <string name="sec_kids">Kids</string>
+    <string name="sec_documentaries">Documentaries</string>
+    <string name="sec_cinema">Cinema</string>
+    <string name="sec_international">International</string>
+    <string name="sec_arabic">Arabic</string>
+    <string name="sec_french">French</string>
+    <string name="sec_favorites">Favorites</string>
+    <string name="sec_history">Watch History</string>
+    <string name="sec_continue">Continue Watching</string>
+    <string name="sec_search">Search</string>
+    <string name="sec_subscriptions">Subscriptions</string>
+    <string name="sec_downloads">Downloads</string>
+    <string name="sec_smart_hub">Smart Hub</string>
+    <string name="sec_settings">Settings</string>
+    <string name="sec_help">Help &amp; Support</string>
+
+    <!-- Common Actions -->
+    <string name="action_add_subscription">Add Subscription</string>
+    <string name="action_open_subscriptions">Manage Subscriptions</string>
+    <string name="action_verify_connect">Test &amp; Connect</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_activate">Activate</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_play">Play</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_back">Back</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_export_qr">Export QR</string>
+    <string name="action_import_qr">Import QR</string>
+    <string name="action_voice_search">Voice Command</string>
+
+    <!-- Empty States & Honest Status -->
+    <string name="empty_no_subscription_title">No Active Subscription</string>
+    <string name="empty_no_subscription_desc">Connect your Xtream Codes, M3U/M3U8, or Stalker Portal subscription to load live channels, movies, and series. Each subscription stays completely isolated.</string>
+    <string name="empty_section_title">Nothing Here Yet</string>
+    <string name="empty_section_desc">No matching items are available for this section in your active subscription. Pull fresh categories or verify your source.</string>
+    <string name="empty_favorites_desc">Star any channel, movie, or series to keep it ready here.</string>
+    <string name="empty_history_desc">Titles you watch will appear in your local history.</string>
+    <string name="empty_continue_desc">Start watching a movie or episode to resume right where you left off.</string>
+    <string name="empty_downloads_desc">Downloads are only enabled when the active source allows direct downloadable media files.</string>
+    <string name="empty_search_prompt">Search channels, movies, series, or filter by language, genre, and year.</string>
+
+    <!-- Player -->
+    <string name="player_audio_track">Audio Track</string>
+    <string name="player_subtitles">Subtitles</string>
+    <string name="player_quality">Quality</string>
+    <string name="player_live">LIVE</string>
+    <string name="player_buffering">Buffering stream…</string>
+    <string name="player_reconnecting">Reconnecting…</string>
+    <string name="player_error_title">Playback Error</string>
+    <string name="player_no_tracks">Default track</string>
+    <string name="player_subtitles_off">Off</string>
+    <string name="player_volume">Volume</string>
+    <string name="player_brightness">Brightness</string>
+    <string name="player_fullscreen">Fullscreen</string>
+    <string name="player_retry_stream">Retry Stream</string>
+
+    <!-- Settings -->
+    <string name="set_language">Language</string>
+    <string name="set_theme">Theme &amp; Backdrop</string>
+    <string name="set_quality">Playback Quality</string>
+    <string name="set_dns">DNS &amp; Network</string>
+    <string name="set_player">Player Settings</string>
+    <string name="set_subtitles">Subtitles &amp; Audio</string>
+    <string name="set_privacy">Privacy &amp; Security</string>
+    <string name="set_cache">Clear Cache</string>
+    <string name="set_about">About NISOU4K</string>
+    <string name="set_updates">Check for Updates</string>
+    <string name="set_timeout">Connection Timeout</string>
+    <string name="set_custom_dns">Optional DNS / DoH Server</string>
+    <string name="set_cache_cleared">Cache cleared successfully</string>
+    <string name="set_tls_note">HTTP &amp; HTTPS are supported (warning shown for HTTP). Strict TLS is always enforced on HTTPS.</string>
+
+    <!-- Subscription Fields -->
+    <string name="sub_name">Subscription Name</string>
+    <string name="sub_type">Protocol Type</string>
+    <string name="sub_server_url">Server / Portal URL</string>
+    <string name="sub_username">Username</string>
+    <string name="sub_password">Password</string>
+    <string name="sub_mac">MAC Address (MAG)</string>
+    <string name="sub_active">Active</string>
+    <string name="sub_default_slot">Selected</string>
+    <string name="sub_not_loaded">Not loaded</string>
+    <string name="sub_cached_label">Cached</string>
+    <string name="sub_status_connected">Connected</string>
+    <string name="sub_status_error">Error</string>
+    <string name="sub_status_dns_error">DNS Failed</string>
+    <string name="sub_status_timeout">Timeout</string>
+    <string name="sub_status_testing">Testing…</string>
+    <string name="sub_status_idle">Not Tested</string>
+    <string name="action_test_dns">Test DNS</string>
+    <string name="action_reconnect">Reconnect</string>
+    <string name="dns_resolved">DNS Resolved</string>
+    <string name="dns_unresolved">DNS Unresolved</string>
+    <string name="dns_timeout">DNS Timeout</string>
+    <string name="dns_revert_system">Use System DNS</string>
+    <string name="sub_delete_confirm_title">Delete Subscription?</string>
+    <string name="sub_delete_confirm_desc">This removes the subscription and its isolated cached channels, favorites, and history from this device.</string>
+    <string name="sub_qr_hint">Pick a QR code image or paste an exported NISOU4K / M3U / Xtream transfer string.</string>
+
+    <!-- Smart Hub & Help -->
+    <string name="smart_hub_subtitle">Local intelligence driven by your watch history, language filters &amp; voice commands — zero paid APIs required.</string>
+    <string name="smart_hub_recs">Recommended For You</string>
+    <string name="smart_hub_filters">Quick Discovery</string>
+    <string name="voice_hint">Try: \"Open Sports\", \"Movies\", \"Search Arabic\", \"Settings\"</string>
+    <string name="voice_not_supported">Voice recognition is not available on this device.</string>
+    <string name="voice_permission_needed">Microphone permission is required for voice commands.</string>
+
+    <!-- QR & Redesign Labels -->
+    <string name="action_close">Close</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_share">Share</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_watch_now">Watch Now</string>
+    <string name="qr_pick_image">Pick Image</string>
+    <string name="qr_paste_label">QR JSON / M3U / Xtream / Stalker URL</string>
+    <string name="qr_copied_success">Payload copied to clipboard</string>
+    <string name="qr_private_warning">Scan or share with another NISOU4K device. Keep credentials private.</string>
+    <string name="qr_generate_failed">Could not generate QR code.</string>
+    <string name="qr_image_read_error">Could not read the selected image.</string>
+    <string name="qr_not_detected">No QR code detected in this image.</string>
+    <string name="qr_invalid_payload">Invalid NISOU4K, Xtream, M3U, or Stalker payload.</string>
+    <string name="qr_clipboard_empty">Clipboard is empty.</string>
+    <string name="filter_all">All</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="movies_popular_row">Popular Movies</string>
+    <string name="live_bouquets_title">Live Channels &amp; Bouquets</string>
+    <string name="series_seasons_label">Seasons</string>
+    <string name="series_season_prefix">Season</string>
+    <string name="series_episodes_label">Episodes</string>
+    <string name="series_loading_episodes">Loading seasons &amp; episodes…</string>
+    <string name="series_no_episodes">No episodes returned by provider for this series.</string>
+    <string name="home_discover_title">Discover Worlds</string>
+</resources>

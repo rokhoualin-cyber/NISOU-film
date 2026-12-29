@@ -1,0 +1,416 @@
+package com.example.core.network
+
+import com.example.core.model.IptvError
+import com.example.core.model.MediaItemUi
+import com.example.core.model.MediaType
+import com.example.core.model.VerificationStepResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Xtream Codes API client with smart URL normalization, HTTP/HTTPS preservation,
+ * fast 3-step verification (max 3 live sample channels), and on-demand catalog loading.
+ */
+class XtreamClient(private val httpClient: OkHttpClient) {
+
+    suspend fun verifyFast(
+        rawServerUrl: String,
+        rawUsername: String,
+        rawPassword: String
+    ): VerificationStepResult = withContext(Dispatchers.IO) {
+        val parsed = NisouHttpClient.parseXtreamInput(rawServerUrl).getOrElse {
+            return@withContext VerificationStepResult(
+                error = IptvError.InvalidUrl(it.message ?: "Invalid Xtream server URL")
+            )
+        }
+        val base = parsed.serverBaseUrl
+        val username = rawUsername.trim().ifBlank { parsed.username.orEmpty() }
+        val password = rawPassword.ifBlank { parsed.password.orEmpty() }
+        val usesHttp = base.startsWith("http://", ignoreCase = true)
+
+        if (username.isBlank() || password.isBlank()) {
+            return@withContext VerificationStepResult(
+                usesPlainHttp = usesHttp,
+                error = IptvError.Unauthorized("Username and password are required for Xtream Codes.")
+            )
+        }
+
+        val apiBase = "$base/player_api.php".toHttpUrlOrNull()
+            ?: return@withContext VerificationStepResult(
+                usesPlainHttp = usesHttp,
+                error = IptvError.InvalidUrl("Malformed Xtream API endpoint.")
+            )
+
+        val authUrl = apiBase.newBuilder()
+            .addQueryParameter("username", username)
+            .addQueryParameter("password", password)
+            .build()
+
+        val (body, authErr) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+            executeGet(authUrl.toString())
+        }
+        if (authErr != null) {
+            val reachable = authErr !is IptvError.DnsFailure &&
+                authErr !is IptvError.ServerUnavailable &&
+                authErr !is IptvError.ConnectionRefused &&
+                authErr !is IptvError.ConnectTimeout
+            return@withContext VerificationStepResult(
+                serverReachable = reachable,
+                usesPlainHttp = usesHttp,
+                error = authErr
+            )
+        }
+        if (body.isNullOrBlank()) {
+            return@withContext VerificationStepResult(
+                serverReachable = true,
+                usesPlainHttp = usesHttp,
+                error = IptvError.EmptyResponse()
+            )
+        }
+
+        val json = runCatching { JSONObject(body) }.getOrNull()
+            ?: return@withContext VerificationStepResult(
+                serverReachable = true,
+                usesPlainHttp = usesHttp,
+                error = IptvError.EmptyResponse("Server did not return valid Xtream JSON.")
+            )
+
+        val userInfo = json.optJSONObject("user_info")
+        val authFlag = userInfo?.optInt("auth", 0) ?: 0
+        val statusText = userInfo?.optString("status", "").orEmpty()
+        if (authFlag != 1) {
+            return@withContext VerificationStepResult(
+                serverReachable = true,
+                authValid = false,
+                usesPlainHttp = usesHttp,
+                error = IptvError.Unauthorized("Authentication failed: invalid Xtream username or password.")
+            )
+        }
+        if (statusText.equals("Expired", true) || statusText.equals("Banned", true)) {
+            return@withContext VerificationStepResult(
+                serverReachable = true,
+                authValid = false,
+                usesPlainHttp = usesHttp,
+                error = IptvError.SessionExpired()
+            )
+        }
+        val expEpoch = userInfo?.optString("exp_date")?.toLongOrNull()?.let { it * 1000L }
+
+        // Step 3: Probe tiny live sample (max 3 channels) — stop immediately on confirmation
+        val sampleUrl = apiBase.newBuilder()
+            .addQueryParameter("username", username)
+            .addQueryParameter("password", password)
+            .addQueryParameter("action", "get_live_streams")
+            .build()
+        val (streamsBody, streamsErr) = executeGet(sampleUrl.toString())
+        if (streamsErr != null) {
+            return@withContext VerificationStepResult(
+                serverReachable = true,
+                authValid = true,
+                usesPlainHttp = usesHttp,
+                expiryEpochMs = expEpoch,
+                error = streamsErr
+            )
+        }
+        val sampleCount = parseSampleCount(streamsBody, maxSample = 3)
+        if (sampleCount == 0) {
+            return@withContext VerificationStepResult(
+                serverReachable = true,
+                authValid = true,
+                usesPlainHttp = usesHttp,
+                expiryEpochMs = expEpoch,
+                error = IptvError.EmptyResponse("Account authenticated, but server returned 0 live streams.")
+            )
+        }
+
+        val protoNote = if (usesHttp) " (Unencrypted HTTP)" else " (HTTPS)"
+        VerificationStepResult(
+            serverReachable = true,
+            authValid = true,
+            sampleStreamsVerified = sampleCount,
+            usesPlainHttp = usesHttp,
+            expiryEpochMs = expEpoch,
+            summaryMessage = "Verified Xtream server, credentials & $sampleCount sample live streams$protoNote."
+        )
+    }
+
+    suspend fun fetchLiveStreams(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        username: String,
+        password: String
+    ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
+        fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_live_streams", MediaType.LIVE, "LIVE")
+    }
+
+    suspend fun fetchVodStreams(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        username: String,
+        password: String
+    ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
+        fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_vod_streams", MediaType.MOVIE, "MOVIES")
+    }
+
+    suspend fun fetchSeries(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        username: String,
+        password: String
+    ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
+        fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_series", MediaType.SERIES, "SERIES")
+    }
+
+    private fun fetchXtreamList(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        rawUsername: String,
+        rawPassword: String,
+        action: String,
+        mediaType: MediaType,
+        categoryPrefix: String
+    ): Pair<List<MediaItemUi>, IptvError?> {
+        val parsed = NisouHttpClient.parseXtreamInput(rawServerUrl).getOrElse {
+            return emptyList<MediaItemUi>() to IptvError.InvalidUrl(it.message ?: "Invalid URL")
+        }
+        val base = parsed.serverBaseUrl
+        val username = rawUsername.trim().ifBlank { parsed.username.orEmpty() }
+        val password = rawPassword.ifBlank { parsed.password.orEmpty() }
+        val url = "$base/player_api.php".toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("username", username)
+            ?.addQueryParameter("password", password)
+            ?.addQueryParameter("action", action)
+            ?.build()?.toString()
+            ?: return emptyList<MediaItemUi>() to IptvError.InvalidUrl("Invalid Xtream endpoint")
+
+        val (body, err) = executeGet(url)
+        if (err != null) return emptyList<MediaItemUi>() to err
+        if (body.isNullOrBlank()) return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
+
+        val arr = runCatching { JSONArray(body) }.getOrNull()
+            ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
+
+        val cap = minOf(arr.length(), 8000)
+        val items = ArrayList<MediaItemUi>(cap)
+        for (i in 0 until cap) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.optString("name").ifBlank { obj.optString("title") }.trim()
+            if (name.isEmpty()) continue
+            val streamId = obj.optString("stream_id").ifBlank { obj.optString("series_id") }
+            val ext = obj.optString("container_extension").ifBlank {
+                if (mediaType == MediaType.LIVE) "m3u8" else "mp4"
+            }
+            val logo = obj.optString("stream_icon").ifBlank { obj.optString("cover") }
+            val catId = obj.optString("category_name").ifBlank { categoryPrefix }
+            val streamUrl = when (mediaType) {
+                MediaType.LIVE -> "$base/live/$username/$password/$streamId.m3u8"
+                MediaType.MOVIE -> "$base/movie/$username/$password/$streamId.$ext"
+                MediaType.SERIES -> "$base/series/$username/$password/$streamId.$ext"
+            }
+            val section = M3uParser.inferSectionTag(catId, name, mediaType)
+            val lang = M3uParser.inferLanguageTag(catId, name)
+            val year = obj.optString("year").toIntOrNull()
+                ?: obj.optString("releaseDate").take(4).toIntOrNull()
+
+            items.add(
+                MediaItemUi(
+                    id = M3uParser.stableId(subscriptionId, "${mediaType.name}_$streamId"),
+                    subscriptionId = subscriptionId,
+                    title = name,
+                    streamUrl = streamUrl,
+                    logoUrl = logo,
+                    category = catId,
+                    sectionTag = section,
+                    languageTag = lang,
+                    mediaType = mediaType,
+                    year = year,
+                    allowsDownload = mediaType == MediaType.MOVIE && (ext == "mp4" || ext == "mkv")
+                )
+            )
+        }
+        return items to null
+    }
+
+    suspend fun fetchSeriesInfo(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        rawUsername: String,
+        rawPassword: String,
+        seriesId: String,
+        seriesTitle: String,
+        fallbackPoster: String = ""
+    ): Pair<SeriesInfoResult?, IptvError?> = withContext(Dispatchers.IO) {
+        val parsed = NisouHttpClient.parseXtreamInput(rawServerUrl).getOrElse {
+            return@withContext null to IptvError.InvalidUrl(it.message ?: "Invalid URL")
+        }
+        val base = parsed.serverBaseUrl
+        val username = rawUsername.trim().ifBlank { parsed.username.orEmpty() }
+        val password = rawPassword.ifBlank { parsed.password.orEmpty() }
+        val url = "$base/player_api.php".toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("username", username)
+            ?.addQueryParameter("password", password)
+            ?.addQueryParameter("action", "get_series_info")
+            ?.addQueryParameter("series_id", seriesId)
+            ?.build()?.toString()
+            ?: return@withContext null to IptvError.InvalidUrl("Invalid Xtream series info endpoint")
+
+        val (body, err) = executeGet(url)
+        if (err != null) return@withContext null to err
+        if (body.isNullOrBlank()) return@withContext null to IptvError.EmptyResponse()
+
+        val result = parseSeriesInfoJson(
+            subscriptionId = subscriptionId,
+            baseUrl = base,
+            username = username,
+            password = password,
+            seriesTitle = seriesTitle,
+            fallbackPoster = fallbackPoster,
+            rawJson = body
+        ) ?: return@withContext null to IptvError.EmptyResponse("Could not parse series episodes JSON.")
+        result to null
+    }
+
+    private fun parseSampleCount(body: String?, maxSample: Int): Int {
+        if (body.isNullOrBlank()) return 0
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return 0
+        var count = 0
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("stream_id").isNotBlank() || obj.optString("name").isNotBlank()) {
+                count++
+                if (count >= maxSample) break
+            }
+        }
+        return count
+    }
+
+    private fun executeGet(url: String): Pair<String?, IptvError?> {
+        return try {
+            val request = Request.Builder().url(url).get().build()
+            httpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return null to IptvErrorMapper.fromHttpCode(resp.code)
+                }
+                val text = resp.body?.string()
+                if (text.isNullOrBlank()) null to IptvError.EmptyResponse()
+                else text to null
+            }
+        } catch (t: Throwable) {
+            null to IptvErrorMapper.fromThrowable(t)
+        }
+    }
+
+    companion object {
+        private val SERIES_ID_REGEX = Regex("""/series/[^/]+/[^/]+/(\d+)(?:\.[a-zA-Z0-9]+)?$""")
+
+        fun extractSeriesIdFromUrl(streamUrl: String): String? {
+            return SERIES_ID_REGEX.find(streamUrl)?.groupValues?.getOrNull(1)
+        }
+
+        fun parseSeriesInfoJson(
+            subscriptionId: Long,
+            baseUrl: String,
+            username: String,
+            password: String,
+            seriesTitle: String,
+            fallbackPoster: String,
+            rawJson: String
+        ): SeriesInfoResult? {
+            val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            val info = root.optJSONObject("info")
+            val plot = info?.optString("plot").orEmpty().ifBlank { info?.optString("description").orEmpty() }
+            val cover = info?.optString("cover").orEmpty().ifBlank { fallbackPoster }
+            val rating = info?.optString("rating").orEmpty()
+            val genre = info?.optString("genre").orEmpty()
+            val episodesObj = root.optJSONObject("episodes") ?: return SeriesInfoResult(
+                title = info?.optString("name").orEmpty().ifBlank { seriesTitle },
+                plot = plot,
+                coverUrl = cover,
+                rating = rating,
+                genre = genre,
+                seasons = emptyMap()
+            )
+            val seasonsMap = linkedMapOf<Int, List<SeriesEpisodeItem>>()
+            val keys = episodesObj.keys().asSequence().mapNotNull { it to it.toIntOrNull() }.sortedBy { it.second ?: Int.MAX_VALUE }
+            for ((key, parsedSeason) in keys) {
+                val arr = episodesObj.optJSONArray(key) ?: continue
+                val seasonNum = parsedSeason ?: 1
+                val eps = mutableListOf<SeriesEpisodeItem>()
+                for (i in 0 until arr.length()) {
+                    val ep = arr.optJSONObject(i) ?: continue
+                    val epId = ep.optString("id")
+                    if (epId.isBlank()) continue
+                    val ext = ep.optString("container_extension").ifBlank { "mp4" }
+                    val epNum = ep.optInt("episode_num", i + 1)
+                    val epTitle = ep.optString("title").ifBlank { "Episode $epNum" }
+                    val epInfo = ep.optJSONObject("info")
+                    val epPlot = epInfo?.optString("plot").orEmpty()
+                    val epDuration = epInfo?.optString("duration").orEmpty()
+                    val epImage = epInfo?.optString("movie_image").orEmpty().ifBlank { cover }
+                    val playUrl = "$baseUrl/series/$username/$password/$epId.$ext"
+                    eps.add(
+                        SeriesEpisodeItem(
+                            id = M3uParser.stableId(subscriptionId, "EP_$epId"),
+                            subscriptionId = subscriptionId,
+                            seasonNumber = seasonNum,
+                            episodeNumber = epNum,
+                            title = epTitle,
+                            plot = epPlot,
+                            durationLabel = epDuration,
+                            thumbnailUrl = epImage,
+                            streamUrl = playUrl,
+                            mediaItem = MediaItemUi(
+                                id = M3uParser.stableId(subscriptionId, "EP_$epId"),
+                                subscriptionId = subscriptionId,
+                                title = "$seriesTitle · S${seasonNum}E${epNum} $epTitle",
+                                streamUrl = playUrl,
+                                logoUrl = epImage,
+                                category = seriesTitle,
+                                sectionTag = "SERIES",
+                                languageTag = M3uParser.inferLanguageTag(genre, seriesTitle),
+                                mediaType = MediaType.SERIES,
+                                allowsDownload = ext == "mp4" || ext == "mkv"
+                            )
+                        )
+                    )
+                }
+                if (eps.isNotEmpty()) seasonsMap[seasonNum] = eps
+            }
+            return SeriesInfoResult(
+                title = info?.optString("name").orEmpty().ifBlank { seriesTitle },
+                plot = plot,
+                coverUrl = cover,
+                rating = rating,
+                genre = genre,
+                seasons = seasonsMap
+            )
+        }
+    }
+}
+
+data class SeriesEpisodeItem(
+    val id: String,
+    val subscriptionId: Long,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String,
+    val plot: String,
+    val durationLabel: String,
+    val thumbnailUrl: String,
+    val streamUrl: String,
+    val mediaItem: MediaItemUi
+)
+
+data class SeriesInfoResult(
+    val title: String,
+    val plot: String,
+    val coverUrl: String,
+    val rating: String,
+    val genre: String,
+    val seasons: Map<Int, List<SeriesEpisodeItem>>
+)

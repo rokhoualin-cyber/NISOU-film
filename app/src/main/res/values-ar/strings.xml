@@ -1,0 +1,148 @@
+<resources>
+    <string name="app_name">NISOU4K</string>
+    <string name="tagline">منصة الترفيه الذكية 4K / 8K</string>
+
+    <!-- Sections (All 20) -->
+    <string name="sec_home">الرئيسية</string>
+    <string name="sec_live_tv">القنوات المباشرة</string>
+    <string name="sec_movies">الأفلام</string>
+    <string name="sec_series">المسلسلات</string>
+    <string name="sec_sports">الرياضة</string>
+    <string name="sec_kids">الأطفال</string>
+    <string name="sec_documentaries">الوثائقيات</string>
+    <string name="sec_cinema">السينما</string>
+    <string name="sec_international">القنوات العالمية</string>
+    <string name="sec_arabic">المحتوى العربي</string>
+    <string name="sec_french">المحتوى الفرنسي</string>
+    <string name="sec_favorites">المفضلة</string>
+    <string name="sec_history">سجل المشاهدة</string>
+    <string name="sec_continue">متابعة المشاهدة</string>
+    <string name="sec_search">البحث الشامل</string>
+    <string name="sec_subscriptions">الاشتراكات</string>
+    <string name="sec_downloads">التنزيلات</string>
+    <string name="sec_smart_hub">المركز الذكي</string>
+    <string name="sec_settings">الإعدادات</string>
+    <string name="sec_help">المساعدة والدعم</string>
+
+    <!-- Common Actions -->
+    <string name="action_add_subscription">إضافة اشتراك</string>
+    <string name="action_open_subscriptions">إدارة الاشتراكات</string>
+    <string name="action_verify_connect">اختبار واتصال</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_edit">تعديل</string>
+    <string name="action_activate">تفعيل</string>
+    <string name="action_refresh">تحديث</string>
+    <string name="action_play">تشغيل</string>
+    <string name="action_resume">استئناف</string>
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_back">رجوع</string>
+    <string name="action_clear">مسح</string>
+    <string name="action_export_qr">تصدير QR</string>
+    <string name="action_import_qr">استيراد QR</string>
+    <string name="action_voice_search">أمر صوتي</string>
+
+    <!-- Empty States & Honest Status -->
+    <string name="empty_no_subscription_title">لا يوجد اشتراك نشط</string>
+    <string name="empty_no_subscription_desc">أضف اشتراك Xtream Codes أو M3U/M3U8 أو Stalker Portal لتحميل القنوات والأفلام والمسلسلات. كل اشتراك محفوظ بشكل مستقل تماماً.</string>
+    <string name="empty_section_title">لا يوجد محتوى حالياً</string>
+    <string name="empty_section_desc">لا توجد عناصر مطابقة في هذا القسم ضمن الاشتراك النشط. جرّب تحديث القسم أو التحقق من المصدر.</string>
+    <string name="empty_favorites_desc">أضف القنوات أو الأفلام أو المسلسلات إلى المفضلة لتجدها هنا بسرعة.</string>
+    <string name="empty_history_desc">ستظهر العناوين التي تشاهدها في سجل المشاهدة المحلي.</string>
+    <string name="empty_continue_desc">ابدأ مشاهدة فيلم أو حلقة لتتابعها لاحقاً من نفس اللحظة.</string>
+    <string name="empty_downloads_desc">التنزيلات متاحة فقط عندما يسمح المصدر النشط بتنزيل الملفات مباشرة.</string>
+    <string name="empty_search_prompt">ابحث عن القنوات والأفلام والمسلسلات أو صفّ حسب اللغة والنوع والسنة.</string>
+
+    <!-- Player -->
+    <string name="player_audio_track">المسار الصوتي</string>
+    <string name="player_subtitles">الترجمة</string>
+    <string name="player_quality">الجودة</string>
+    <string name="player_live">مباشر</string>
+    <string name="player_buffering">جاري تحميل البث…</string>
+    <string name="player_reconnecting">جاري إعادة الاتصال…</string>
+    <string name="player_error_title">خطأ في التشغيل</string>
+    <string name="player_no_tracks">المسار الافتراضي</string>
+    <string name="player_subtitles_off">إيقاف</string>
+    <string name="player_volume">الصوت</string>
+    <string name="player_brightness">السطوع</string>
+    <string name="player_fullscreen">ملء الشاشة</string>
+    <string name="player_retry_stream">إعادة تشغيل البث</string>
+
+    <!-- Settings -->
+    <string name="set_language">اللغة</string>
+    <string name="set_theme">المظهر والخلفية</string>
+    <string name="set_quality">جودة التشغيل</string>
+    <string name="set_dns">DNS والشبكة</string>
+    <string name="set_player">إعدادات المشغل</string>
+    <string name="set_subtitles">الترجمة والصوت</string>
+    <string name="set_privacy">الخصوصية والأمان</string>
+    <string name="set_cache">مسح الذاكرة المؤقتة</string>
+    <string name="set_about">حول NISOU4K</string>
+    <string name="set_updates">التحقق من التحديثات</string>
+    <string name="set_timeout">مهلة الاتصال</string>
+    <string name="set_custom_dns">خادم DNS / DoH اختياري</string>
+    <string name="set_cache_cleared">تم مسح الذاكرة المؤقتة بنجاح</string>
+    <string name="set_tls_note">يدعم التطبيق HTTP وHTTPS (مع تحذير عند استخدام HTTP). التحقق الصارم من TLS مفعّل دائماً على HTTPS.</string>
+
+    <!-- Subscription Fields -->
+    <string name="sub_name">اسم الاشتراك</string>
+    <string name="sub_type">نوع البروتوكول</string>
+    <string name="sub_server_url">رابط الخادم / البوابة</string>
+    <string name="sub_username">اسم المستخدم</string>
+    <string name="sub_password">كلمة المرور</string>
+    <string name="sub_mac">عنوان MAC (MAG)</string>
+    <string name="sub_active">نشط</string>
+    <string name="sub_default_slot">محدد</string>
+    <string name="sub_not_loaded">غير محمّل</string>
+    <string name="sub_cached_label">محفوظ</string>
+    <string name="sub_status_connected">متصل</string>
+    <string name="sub_status_error">خطأ</string>
+    <string name="sub_status_dns_error">فشل DNS</string>
+    <string name="sub_status_timeout">انتهت المهلة</string>
+    <string name="sub_status_testing">جاري الفحص…</string>
+    <string name="sub_status_idle">غير مختبر</string>
+    <string name="action_test_dns">إعادة اختبار DNS</string>
+    <string name="action_reconnect">إعادة الاتصال</string>
+    <string name="dns_resolved">تم حل النطاق</string>
+    <string name="dns_unresolved">لم يتم حل النطاق</string>
+    <string name="dns_timeout">انتهت مهلة الاتصال</string>
+    <string name="dns_revert_system">الرجوع إلى DNS النظام</string>
+    <string name="sub_delete_confirm_title">حذف الاشتراك؟</string>
+    <string name="sub_delete_confirm_desc">سيتم حذف هذا الاشتراك وقاعدة بياناته المعزولة ومفضلاته وسجله من الجهاز.</string>
+    <string name="sub_qr_hint">اختر صورة QR أو الصق نص استيراد NISOU4K أو رابط M3U أو Xtream.</string>
+
+    <!-- Smart Hub & Help -->
+    <string name="smart_hub_subtitle">ذكاء محلي يعتمد على سجل مشاهدتك وتصفية اللغات والأوامر الصوتية — دون أي API مدفوع.</string>
+    <string name="smart_hub_recs">مقترح لك</string>
+    <string name="smart_hub_filters">استكشاف سريع</string>
+    <string name="voice_hint">جرّب: \"افتح الرياضة\"، \"الأفلام\"، \"ابحث عربي\"، \"الإعدادات\"</string>
+    <string name="voice_not_supported">التعرف الصوتي غير متوفر على هذا الجهاز.</string>
+    <string name="voice_permission_needed">إذن الميكروفون مطلوب لاستخدام الأوامر الصوتية.</string>
+
+    <!-- QR & Redesign Labels -->
+    <string name="action_close">إغلاق</string>
+    <string name="action_copy">نسخ</string>
+    <string name="action_share">مشاركة</string>
+    <string name="action_paste">لصق</string>
+    <string name="action_watch_now">شاهد الآن</string>
+    <string name="qr_pick_image">اختر صورة</string>
+    <string name="qr_paste_label">نص QR أو رابط M3U / Xtream / Stalker</string>
+    <string name="qr_copied_success">تم نسخ بيانات الاشتراك</string>
+    <string name="qr_private_warning">امسح أو شارك مع جهاز NISOU4K آخر. حافظ على سرية بياناتك.</string>
+    <string name="qr_generate_failed">تعذّر إنشاء رمز QR.</string>
+    <string name="qr_image_read_error">تعذّرت قراءة الصورة المحددة.</string>
+    <string name="qr_not_detected">لم يتم العثور على رمز QR في الصورة.</string>
+    <string name="qr_invalid_payload">البيانات غير صالحة (NISOU4K / Xtream / M3U / Stalker).</string>
+    <string name="qr_clipboard_empty">الحافظة فارغة.</string>
+    <string name="filter_all">الكل</string>
+    <string name="filter_favorites">المفضلة</string>
+    <string name="movies_popular_row">أبرز الأفلام</string>
+    <string name="live_bouquets_title">البوكيهات والقنوات المباشرة</string>
+    <string name="series_seasons_label">المواسم</string>
+    <string name="series_season_prefix">الموسم</string>
+    <string name="series_episodes_label">الحلقات</string>
+    <string name="series_loading_episodes">جاري تحميل المواسم والحلقات…</string>
+    <string name="series_no_episodes">لم يُرجع الخادم حلقات لهذا المسلسل.</string>
+    <string name="home_discover_title">اكتشف العوالم والتصنيفات</string>
+</resources>
