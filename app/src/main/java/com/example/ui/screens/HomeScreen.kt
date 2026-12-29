@@ -72,6 +72,7 @@ import com.example.ui.components.BroadcastChannelStrip
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaTileCard
 import com.example.ui.components.MoviePosterCard
+import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.SectionTitleRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.tvFocusRing
@@ -119,6 +120,7 @@ fun HomeScreen(
         )
     }
     var slideIndex by remember { mutableIntStateOf(0) }
+    var selectedMovie by remember { mutableStateOf<MediaItemUi?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -545,7 +547,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(favorites, key = { it.id }) { item ->
-                                MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.width(148.dp))
+                                MoviePosterCard(item, { selectedMovie = it }, onToggleFavorite, Modifier.width(148.dp))
                             }
                         }
                     }
@@ -586,4 +588,13 @@ fun HomeScreen(
             }
         }
     }
+
+    selectedMovie?.let { movie ->
+        MovieDetailDialog(
+            item = movie,
+            onPlay = { onPlay(movie); selectedMovie = null },
+            onDismiss = { selectedMovie = null }
+        )
+    }
+
 }
