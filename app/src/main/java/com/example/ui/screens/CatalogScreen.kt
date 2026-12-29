@@ -68,6 +68,7 @@ import com.example.ui.components.EditorialFeatureRow
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaTileCard
 import com.example.ui.components.MoviePosterCard
+import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.SectionTitleRow
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.EmeraldAbyss
@@ -131,6 +132,7 @@ fun CatalogScreen(
         AppSection.FAVORITES, AppSection.HISTORY, AppSection.CONTINUE_WATCHING, AppSection.DOWNLOADS
     )
     var selectedBouquet by remember(section) { mutableStateOf(FILTER_ALL) }
+    var selectedMovie by remember { mutableStateOf<MediaItemUi?>(null) }
 
     // Snapshot loaded items safely for bouquet chips & hero spotlight
     val snapshotItems = pagedItems.itemSnapshotList.items
@@ -178,7 +180,11 @@ fun CatalogScreen(
                 isSyncing = isSyncing,
                 previewPainter = previewPainter,
                 onRefresh = onRefreshSection,
-                onPlay = onPlay,
+                onPlay = { item ->
+                    if ((section == AppSection.MOVIES || section == AppSection.CINEMA) && item.mediaType == com.example.core.model.MediaType.MOVIE) {
+                        selectedMovie = item
+                    } else onPlay(item)
+                },
                 onToggleFavorite = onToggleFavorite
             )
             val emptyDesc = when (section) {
@@ -210,7 +216,11 @@ fun CatalogScreen(
             isSyncing = isSyncing,
             previewPainter = previewPainter,
             onRefresh = onRefreshSection,
-            onPlay = onPlay,
+            onPlay = { item ->
+                    if ((section == AppSection.MOVIES || section == AppSection.CINEMA) && item.mediaType == com.example.core.model.MediaType.MOVIE) {
+                        selectedMovie = item
+                    } else onPlay(item)
+                },
             onToggleFavorite = onToggleFavorite
         )
 
@@ -289,10 +299,13 @@ fun CatalogScreen(
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
-                                    items(filteredItems.take(12), key = { "pop_${it.id}" }) { item ->
-                                        MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.width(134.dp))
+                                    items(filteredItems.take(14), key = { "pop_${it.id}" }) { item ->
+                                        MoviePosterCard(item, { selected ->
+                                            if (selected.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = selected
+                                            else onPlay(selected)
+                                        }, onToggleFavorite, Modifier.width(150.dp))
                                     }
                                 }
                             }
@@ -315,7 +328,10 @@ fun CatalogScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             rowItems.forEach { item ->
-                                MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.weight(1f))
+                                MoviePosterCard(item, { selected ->
+                                    if (selected.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = selected
+                                    else onPlay(selected)
+                                }, onToggleFavorite, Modifier.weight(1f))
                             }
                             repeat(3 - rowItems.size) {
                                 Spacer(Modifier.weight(1f))
@@ -376,6 +392,18 @@ fun CatalogScreen(
             }
         }
     }
+
+        selectedMovie?.let { movie ->
+            MovieDetailDialog(
+                item = movie,
+                onPlay = { onPlay(movie); selectedMovie = null },
+                onToggleFavorite = { item ->
+                    onToggleFavorite(item)
+                    selectedMovie = item.copy(isFavorite = !item.isFavorite)
+                },
+                onDismiss = { selectedMovie = null }
+            )
+        }
 }
 
 @Composable
@@ -425,7 +453,7 @@ private fun SectionHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (featuredItem != null) 216.dp else 148.dp)
+            .height(if (featuredItem == null) 156.dp else if (section == AppSection.MOVIES || section == AppSection.CINEMA) 292.dp else 216.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(24.dp))
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
@@ -489,6 +517,15 @@ private fun SectionHeroBanner(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (section == AppSection.MOVIES || section == AppSection.CINEMA) {
+                Text(
+                    text = "NISOU ORIGINALS  ·  PREMIUM CINEMA",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = GoldBright,
+                    maxLines = 1
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -521,7 +558,9 @@ private fun SectionHeroBanner(
 
             Text(
                 text = featuredItem?.title ?: stringResource(section.titleRes),
-                style = MaterialTheme.typography.headlineMedium,
+                style = if (section == AppSection.MOVIES || section == AppSection.CINEMA) {
+                    MaterialTheme.typography.headlineLarge
+                } else MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = SilverBright,
                 maxLines = 2,

@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +73,7 @@ import com.example.ui.components.BroadcastChannelStrip
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaTileCard
 import com.example.ui.components.MoviePosterCard
+import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.SectionTitleRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.tvFocusRing
@@ -119,6 +121,7 @@ fun HomeScreen(
         )
     }
     var slideIndex by remember { mutableIntStateOf(0) }
+    var selectedMovie by remember { mutableStateOf<MediaItemUi?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -325,7 +328,10 @@ fun HomeScreen(
                             when {
                                 featuredItem != null -> {
                                     Button(
-                                        onClick = { onPlay(featuredItem) },
+                                        onClick = {
+                                            if (featuredItem.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = featuredItem
+                                            else onPlay(featuredItem)
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = RoyalMidnight),
                                         shape = RoundedCornerShape(999.dp),
                                         modifier = Modifier
@@ -545,7 +551,10 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(favorites, key = { it.id }) { item ->
-                                MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.width(148.dp))
+                                MoviePosterCard(item, { selected ->
+                                    if (selected.mediaType == com.example.core.model.MediaType.MOVIE) selectedMovie = selected
+                                    else onPlay(selected)
+                                }, onToggleFavorite, Modifier.width(148.dp))
                             }
                         }
                     }
@@ -586,4 +595,17 @@ fun HomeScreen(
             }
         }
     }
+
+    selectedMovie?.let { movie ->
+        MovieDetailDialog(
+            item = movie,
+            onPlay = { onPlay(movie); selectedMovie = null },
+            onToggleFavorite = { item ->
+                onToggleFavorite(item)
+                selectedMovie = item.copy(isFavorite = !item.isFavorite)
+            },
+            onDismiss = { selectedMovie = null }
+        )
+    }
+
 }
