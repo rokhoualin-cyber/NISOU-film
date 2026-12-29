@@ -131,6 +131,7 @@ fun CatalogScreen(
         AppSection.FAVORITES, AppSection.HISTORY, AppSection.CONTINUE_WATCHING, AppSection.DOWNLOADS
     )
     var selectedBouquet by remember(section) { mutableStateOf(FILTER_ALL) }
+    var selectedMovie by remember { mutableStateOf<MediaItemUi?>(null) }
 
     // Snapshot loaded items safely for bouquet chips & hero spotlight
     val snapshotItems = pagedItems.itemSnapshotList.items
@@ -292,7 +293,7 @@ fun CatalogScreen(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
                                     items(filteredItems.take(14), key = { "pop_${it.id}" }) { item ->
-                                        MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.width(150.dp))
+                                        MoviePosterCard(item, { selectedMovie = it }, onToggleFavorite, Modifier.width(150.dp))
                                     }
                                 }
                             }
@@ -315,7 +316,7 @@ fun CatalogScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             rowItems.forEach { item ->
-                                MoviePosterCard(item, onPlay, onToggleFavorite, Modifier.weight(1f))
+                                MoviePosterCard(item, { selectedMovie = it }, onToggleFavorite, Modifier.weight(1f))
                             }
                             repeat(3 - rowItems.size) {
                                 Spacer(Modifier.weight(1f))
@@ -376,6 +377,14 @@ fun CatalogScreen(
             }
         }
     }
+
+        selectedMovie?.let { movie ->
+            MovieDetailDialog(
+                item = movie,
+                onPlay = { onPlay(movie); selectedMovie = null },
+                onDismiss = { selectedMovie = null }
+            )
+        }
 }
 
 @Composable
