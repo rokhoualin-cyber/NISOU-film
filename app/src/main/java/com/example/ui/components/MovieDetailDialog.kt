@@ -201,20 +201,20 @@ fun MovieDetailDialog(
                         }
                         Button(
                             onClick = onPlay,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GoldPrimary,
-                            contentColor = RoyalMidnight
-                        ),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .tvFocusRing(RoundedCornerShape(999.dp))
-                            .testTag("movie_detail_watch_button")
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("WATCH NOW", fontWeight = FontWeight.ExtraBold)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldPrimary,
+                                contentColor = RoyalMidnight
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .tvFocusRing(RoundedCornerShape(999.dp))
+                                .testTag("movie_detail_watch_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("WATCH NOW", fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
