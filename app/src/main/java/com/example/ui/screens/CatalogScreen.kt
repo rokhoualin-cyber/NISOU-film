@@ -391,7 +391,10 @@ fun CatalogScreen(
             MovieDetailDialog(
                 item = movie,
                 onPlay = { onPlay(movie); selectedMovie = null },
-                onToggleFavorite = onToggleFavorite,
+                onToggleFavorite = { item ->
+                    onToggleFavorite(item)
+                    selectedMovie = item.copy(isFavorite = !item.isFavorite)
+                },
                 onDismiss = { selectedMovie = null }
             )
         }
