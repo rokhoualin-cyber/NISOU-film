@@ -165,7 +165,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
+                    .height(440.dp)
             ) {
                 Crossfade(targetState = activeSlide, animationSpec = tween(900), label = "hero_bg") { slide ->
                     val previewPainter = if (LocalInspectionMode.current) painterResource(slide.backdropRes) else null

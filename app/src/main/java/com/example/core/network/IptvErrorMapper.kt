@@ -11,27 +11,130 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 
 object IptvErrorMapper {
-    fun fromHttpCode(code: Int, contextHint: String? = null): IptvError = when (code) {
-        401 -> IptvError.Unauthorized(contextHint)
-        403 -> IptvError.Forbidden(contextHint)
-        404 -> IptvError.NotFound(contextHint)
-        429 -> IptvError.RateLimited()
-        884 -> IptvError.WafBlocked()
-        in 500..599 -> IptvError.ServerError(code)
-        else -> IptvError.Unknown("Unexpected HTTP status $code")
+    fun fromHttpCode(
+        code: Int,
+        contextHint: String? = null,
+        serverSnippet: String? = null,
+        retryAfterSec: Int? = null
+    ): IptvError {
+        val snippetSuffix = serverSnippet?.trim()?.takeIf { it.isNotEmpty() }?.let { " — Server: \"$it\"" }.orEmpty()
+        val detail = contextHint?.takeIf { it.isNotBlank() }?.let { "$it$snippetSuffix" }
+            ?: snippetSuffix.takeIf { it.isNotEmpty() }
+        return when (code) {
+            401 -> IptvError.Unauthorized(detail?.let { "Authentication failed (HTTP 401)$it" }, statusCode = 401)
+            403 -> IptvError.Forbidden(detail?.let { "Access forbidden by server (HTTP 403)$it" })
+            404 -> IptvError.NotFound(detail?.let { "Endpoint or playlist not found (HTTP 404)$it" })
+            406 -> IptvError.NotAcceptable(detail?.let { "Request rejected by panel filter (HTTP 406)$it" })
+            429 -> IptvError.RateLimited(
+                detail = detail?.let { "Too many requests (HTTP 429)$it" },
+                retryAfterSec = retryAfterSec
+            )
+            511 -> IptvError.Unauthorized(
+                detail = detail?.let { "Network/panel authentication required (HTTP 511)$it" }
+                    ?: "Panel authentication required (HTTP 511). Verify your credentials or active account.",
+                statusCode = 511
+            )
+            512 -> IptvError.ProviderBlockedOrRateLimited512(
+                detail = if (detail != null) {
+                    "Panel throttled or rejected the request (HTTP 512)$detail"
+                } else null,
+                retryAfterSec = retryAfterSec
+            )
+            502 -> IptvError.BadGateway502(
+                detail = detail?.let { "Bad Gateway (HTTP 502)$it" }
+            )
+            503 -> IptvError.ServiceUnavailable503(
+                detail = detail?.let { "Service Unavailable (HTTP 503)$it" },
+                retryAfterSec = retryAfterSec
+            )
+            504 -> IptvError.GatewayTimeout504(
+                detail = detail?.let { "Gateway Timeout (HTTP 504)$it" }
+            )
+            in 520..526 -> IptvError.CloudflareOriginError(
+                statusCode = code,
+                detail = detail?.let { "Proxy/Cloudflare origin error (HTTP $code)$it" }
+            )
+            884, 885 -> IptvError.WafBlocked(
+                detail = detail?.let { "Blocked by panel/proxy firewall (HTTP $code)$it" },
+                statusCode = code
+            )
+            in 500..599 -> IptvError.ServerError(
+                statusCode = code,
+                detail = detail?.let { "Provider server error (HTTP $code)$it" }
+            )
+            else -> IptvError.Unknown("Unexpected HTTP status $code$snippetSuffix")
+        }
     }
 
     /**
-     * Strict bounded retry policy: ONLY retry transient read/timeout/reset/5xx errors.
-     * Never retry DNS failures, auth rejections (401/403), 404, 884 WAF, connection refused, TLS,
+     * Classifies errors into clear diagnostic buckets requested by the UI:
+     * DNS_ERROR, HTTP_512, AUTH_ERROR, LIVE_ERROR, or the exact HTTP/network code.
+     */
+    fun diagnosticCategory(errorCode: String?, failedStage: String? = null): String {
+        return when {
+            errorCode == "DNS_ERROR" -> "DNS_ERROR"
+            errorCode == "HTTP_512" -> "HTTP_512"
+            errorCode == "HTTP_401" || errorCode == "HTTP_403" || errorCode == "HTTP_511" ||
+                errorCode == "SESSION_EXPIRED" || errorCode == "STALKER_TOKEN" ||
+                failedStage.equals("Auth", ignoreCase = true) -> "AUTH_ERROR"
+            failedStage.equals("Live", ignoreCase = true) && errorCode != "HTTP_502" &&
+                errorCode != "HTTP_503" && errorCode != "HTTP_504" &&
+                errorCode != "HTTP_884" && errorCode != "HTTP_885" -> "LIVE_ERROR"
+            else -> errorCode?.takeIf { it.isNotBlank() } ?: "NETWORK_ERROR"
+        }
+    }
+
+    /**
+     * Strict bounded retry policy: ONLY retry transient read/timeout/reset/5xx/512 errors.
+     * Never retry DNS failures, auth rejections (401/403/511), 404, 884/885 WAF, connection refused, TLS,
      * invalid URL/MAC, or empty playlists.
      */
     fun shouldRetry(error: IptvError): Boolean = when (error) {
         is IptvError.Timeout,
         is IptvError.SocketTimeout,
         is IptvError.ConnectionReset,
+        is IptvError.BadGateway502,
+        is IptvError.ServiceUnavailable503,
+        is IptvError.GatewayTimeout504,
+        is IptvError.CloudflareOriginError,
+        is IptvError.ProviderBlockedOrRateLimited512,
         is IptvError.ServerError -> true
         else -> false
+    }
+
+    /**
+     * Returns true when a fallback attempt using a standard player User-Agent / HTTP 1.1
+     * is worth trying once before surfacing the error to the user.
+     */
+    fun shouldTryPlayerFallback(error: IptvError): Boolean = when (error) {
+        is IptvError.SocketTimeout,
+        is IptvError.ConnectionReset,
+        is IptvError.Forbidden,
+        is IptvError.NotAcceptable,
+        is IptvError.ProviderBlockedOrRateLimited512,
+        is IptvError.BadGateway502,
+        is IptvError.ServiceUnavailable503,
+        is IptvError.GatewayTimeout504,
+        is IptvError.CloudflareOriginError -> true
+        else -> false
+    }
+
+    fun isWarningCode(errorCode: String?): Boolean = when (errorCode) {
+        "HTTP_512", "HTTP_502", "HTTP_503", "HTTP_504", "HTTP_429",
+        "HTTP_520", "HTTP_521", "HTTP_522", "HTTP_523", "HTTP_524", "HTTP_525", "HTTP_526",
+        "CONNECT_TIMEOUT", "SOCKET_TIMEOUT", "TIMEOUT", "ECONNRESET" -> true
+        else -> false
+    }
+
+    fun retryDelayMs(error: IptvError, attemptIndex: Int, defaultInitialMs: Long = 700L): Long {
+        error.retryAfterSec?.let { return (it.coerceIn(1, 5) * 1000L) }
+        val base = when (error) {
+            is IptvError.ProviderBlockedOrRateLimited512 -> 1500L
+            is IptvError.ServiceUnavailable503,
+            is IptvError.GatewayTimeout504 -> 1200L
+            else -> defaultInitialMs
+        }
+        return (base * (1L shl attemptIndex.coerceIn(0, 2))).coerceAtMost(5000L)
     }
 
     fun fromThrowable(t: Throwable): IptvError = when (t) {

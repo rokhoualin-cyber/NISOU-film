@@ -560,6 +560,104 @@ fun BroadcastChannelStrip(
 }
 
 /**
+ * Sleek channel logo tile card for Live TV bouquet grids, styled strictly in NISOU4K Royal/Emerald/Gold/Silver colors.
+ */
+@Composable
+fun LiveLogoTileCard(
+    item: MediaItemUi,
+    onPlay: (MediaItemUi) -> Unit,
+    onToggleFavorite: (MediaItemUi) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(RoyalSurface.copy(alpha = 0.92f), EmeraldDeep.copy(alpha = 0.78f))
+                )
+            )
+            .tvFocusRing(RoundedCornerShape(18.dp), unfocusedBorder = SilverHairline)
+            .clickable { onPlay(item) }
+            .padding(10.dp)
+            .testTag("live_tile_${item.id.take(8)}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(82.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(RoyalMidnight.copy(alpha = 0.85f))
+                .border(1.dp, SilverHairline, RoundedCornerShape(14.dp))
+        ) {
+            if (item.logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = item.logoUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.LiveTv,
+                    contentDescription = null,
+                    tint = EmeraldBright,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .align(Alignment.Center)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(7.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(EmeraldGlow)
+            )
+            IconButton(
+                onClick = { onToggleFavorite(item) },
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                Icon(
+                    imageVector = if (item.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = item.title,
+                    tint = if (item.isFavorite) GoldBright else SilverPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = SilverBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = item.category.ifBlank { item.languageTag },
+                style = MaterialTheme.typography.labelSmall,
+                color = GoldPrimary.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
  * Widescreen 16:9 card used for Series, Home rails, Documentaries, and Continue Watching.
  */
 @Composable

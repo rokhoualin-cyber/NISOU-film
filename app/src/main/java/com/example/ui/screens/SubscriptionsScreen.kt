@@ -256,6 +256,13 @@ fun SubscriptionsScreen(
                         )
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val isWarningErr = res != null && com.example.core.network.IptvErrorMapper.isWarningCode(res.error?.code)
+                        val bannerTint = when {
+                            isVerifying -> GoldPrimary
+                            res?.error == null -> StatusConnected
+                            isWarningErr -> StatusWarning
+                            else -> StatusError
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -264,10 +271,18 @@ fun SubscriptionsScreen(
                                 CircularProgressIndicator(color = GoldPrimary, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                 Text("DNS & Subscription Verification…", color = GoldBright, style = MaterialTheme.typography.titleSmall)
                             } else if (res != null) {
-                                Icon(Icons.Rounded.VerifiedUser, null, tint = if (res.error == null) StatusConnected else StatusError)
+                                Icon(Icons.Rounded.VerifiedUser, null, tint = bannerTint)
+                                val category = com.example.core.network.IptvErrorMapper.diagnosticCategory(res.error?.code, res.failedStage)
+                                val stageSuffix = res.failedStage?.takeIf { res.error != null }?.let { " · $it" }.orEmpty()
+                                val attemptsSuffix = if (res.attemptsUsed > 1) " (${res.attemptsUsed} tries)" else ""
+                                val headerCode = if (res.error != null && category != res.error.code) {
+                                    "$category (${res.error.code})"
+                                } else {
+                                    res.error?.code.orEmpty()
+                                }
                                 Text(
-                                    text = if (res.error == null) "Connection Verified" else res.error.code,
-                                    color = if (res.error == null) StatusConnected else StatusError,
+                                    text = if (res.error == null) "Connection Verified$attemptsSuffix" else "$headerCode$stageSuffix$attemptsSuffix",
+                                    color = bannerTint,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -278,12 +293,17 @@ fun SubscriptionsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             StepDot("1. DNS", res?.dnsResult?.isReachableByDns == true)
-                            StepDot("2. Auth", res?.authValid == true)
-                            StepDot("3. Live", (res?.sampleStreamsVerified ?: 0) > 0)
-                            StepDot("4. Sync", res?.syncedLiveCount != null || res?.syncedMovieCount != null || res?.syncedSeriesCount != null)
+                            StepDot("2. HTTP", res?.httpReachable == true)
+                            StepDot("3. Auth", res?.authValid == true)
+                            StepDot("4. Live", (res?.sampleStreamsVerified ?: 0) > 0)
+                            StepDot("5. Sync", res?.syncedLiveCount != null || res?.syncedMovieCount != null || res?.syncedSeriesCount != null)
                         }
                         res?.dnsResult?.let { dns ->
-                            DnsDiagnosticBox(primary = dns, alternate = res.alternateDnsResult)
+                            DnsDiagnosticBox(
+                                primary = dns,
+                                alternate = res.alternateDnsResult,
+                                connectionFailedDespiteDns = dns.isReachableByDns && res.error != null
+                            )
                         }
                         if (res?.usesPlainHttp == true) {
                             HttpWarningPill()
@@ -439,15 +459,18 @@ private fun StepDot(label: String, passed: Boolean) {
 @Composable
 private fun DnsDiagnosticBox(
     primary: DnsDiagnosticResult,
-    alternate: DnsDiagnosticResult? = null
+    alternate: DnsDiagnosticResult? = null,
+    connectionFailedDespiteDns: Boolean = false
 ) {
-    val (statusText, statusColor) = when (primary.status) {
-        DnsCheckStatus.RESOLVED -> stringResource(R.string.dns_resolved) to StatusConnected
-        DnsCheckStatus.IP_LITERAL -> stringResource(R.string.dns_resolved) to StatusConnected
-        DnsCheckStatus.LOCAL_FILE -> "Local File" to StatusConnected
-        DnsCheckStatus.TIMEOUT -> stringResource(R.string.dns_timeout) to StatusWarning
-        DnsCheckStatus.UNRESOLVED, DnsCheckStatus.INVALID_HOST -> stringResource(R.string.dns_unresolved) to StatusError
-        DnsCheckStatus.NOT_TESTED -> stringResource(R.string.sub_status_idle) to SilverBright
+    val (statusText, statusColor) = when {
+        connectionFailedDespiteDns && (primary.status == DnsCheckStatus.RESOLVED || primary.status == DnsCheckStatus.IP_LITERAL) ->
+            stringResource(R.string.dns_ok_conn_failed_badge) to StatusWarning
+        primary.status == DnsCheckStatus.RESOLVED -> stringResource(R.string.dns_resolved) to StatusConnected
+        primary.status == DnsCheckStatus.IP_LITERAL -> stringResource(R.string.dns_resolved) to StatusConnected
+        primary.status == DnsCheckStatus.LOCAL_FILE -> "Local File" to StatusConnected
+        primary.status == DnsCheckStatus.TIMEOUT -> stringResource(R.string.dns_timeout) to StatusWarning
+        primary.status == DnsCheckStatus.UNRESOLVED || primary.status == DnsCheckStatus.INVALID_HOST -> stringResource(R.string.dns_unresolved) to StatusError
+        else -> stringResource(R.string.sub_status_idle) to SilverBright
     }
     Column(
         modifier = Modifier
@@ -492,6 +515,13 @@ private fun DnsDiagnosticBox(
                 color = SilverBright.copy(alpha = 0.85f)
             )
         }
+        if (connectionFailedDespiteDns) {
+            Text(
+                text = stringResource(R.string.dns_ok_not_connected),
+                style = MaterialTheme.typography.labelSmall,
+                color = StatusWarning
+            )
+        }
         alternate?.let { alt ->
             val altColor = if (alt.isReachableByDns) StatusConnected else StatusWarning
             val altStatus = when (alt.status) {
@@ -521,8 +551,20 @@ private fun SubscriptionCommandCard(
     onExportQr: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isDnsError = sub.lastErrorCode == "DNS_ERROR"
-    val isTimeoutError = sub.lastErrorCode == "CONNECT_TIMEOUT" || sub.lastErrorCode == "TIMEOUT"
+    val errorCategory = remember(sub.lastErrorCode) {
+        com.example.core.network.IptvErrorMapper.diagnosticCategory(sub.lastErrorCode)
+    }
+    val isDnsError = errorCategory == "DNS_ERROR"
+    val isTimeoutError = sub.lastErrorCode == "CONNECT_TIMEOUT" ||
+        sub.lastErrorCode == "SOCKET_TIMEOUT" ||
+        sub.lastErrorCode == "TIMEOUT"
+    val isAuthError = errorCategory == "AUTH_ERROR"
+    val isRateLimitError = sub.lastErrorCode == "HTTP_512" || sub.lastErrorCode == "HTTP_429"
+    val isGatewayError = sub.lastErrorCode == "HTTP_502" ||
+        sub.lastErrorCode == "HTTP_503" ||
+        sub.lastErrorCode == "HTTP_504" ||
+        sub.lastErrorCode?.startsWith("HTTP_52") == true
+    val isWarningError = com.example.core.network.IptvErrorMapper.isWarningCode(sub.lastErrorCode)
     val hasAnyLoadedCatalog = (sub.liveCount + sub.movieCount + sub.seriesCount) > 0
     val hideZeroCounters = !hasAnyLoadedCatalog && sub.status != SubscriptionStatus.CONNECTED
 
@@ -530,6 +572,9 @@ private fun SubscriptionCommandCard(
         SubscriptionStatus.CONNECTED -> StatusConnected to stringResource(R.string.sub_status_connected)
         SubscriptionStatus.ERROR -> when {
             isDnsError -> StatusError to stringResource(R.string.sub_status_dns_error)
+            isAuthError -> StatusError to stringResource(R.string.sub_status_auth_error)
+            isRateLimitError -> StatusWarning to stringResource(R.string.sub_status_rate_limited)
+            isGatewayError -> StatusWarning to stringResource(R.string.sub_status_gateway_error)
             isTimeoutError -> StatusWarning to stringResource(R.string.sub_status_timeout)
             else -> StatusError to stringResource(R.string.sub_status_error)
         }
@@ -665,22 +710,33 @@ private fun SubscriptionCommandCard(
             }
 
             dnsDiagnostics?.let { (primary, alt) ->
-                DnsDiagnosticBox(primary = primary, alternate = alt)
+                DnsDiagnosticBox(
+                    primary = primary,
+                    alternate = alt,
+                    connectionFailedDespiteDns = primary.isReachableByDns && sub.status == SubscriptionStatus.ERROR
+                )
             }
 
             if (!sub.lastErrorMessage.isNullOrBlank()) {
+                val errAccent = if (isWarningError) StatusWarning else StatusError
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(StatusError.copy(alpha = 0.14f))
-                        .border(1.dp, StatusError.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                        .padding(12.dp)
+                        .background(errAccent.copy(alpha = 0.14f))
+                        .border(1.dp, errAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val errLabel = if (errorCategory != sub.lastErrorCode && !sub.lastErrorCode.isNullOrBlank()) {
+                        "$errorCategory (${sub.lastErrorCode})"
+                    } else {
+                        sub.lastErrorCode.orEmpty()
+                    }
                     Text(
-                        text = "${sub.lastErrorCode.orEmpty()}: ${sub.lastErrorMessage}",
+                        text = "$errLabel: ${sub.lastErrorMessage}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = StatusError,
+                        color = errAccent,
                         fontWeight = FontWeight.Bold
                     )
                     sub.lastErrorSuggestion?.let {
@@ -699,6 +755,7 @@ private fun SubscriptionCommandCard(
                     onClick = onTestDns,
                     enabled = !isTestingDns,
                     shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -708,11 +765,12 @@ private fun SubscriptionCommandCard(
                         CircularProgressIndicator(color = GoldPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
                         Icon(Icons.Rounded.Dns, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = stringResource(R.string.action_test_dns),
                             color = EmeraldBright,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -721,6 +779,7 @@ private fun SubscriptionCommandCard(
                     onClick = onVerify,
                     colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = RoyalMidnight),
                     shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -729,6 +788,7 @@ private fun SubscriptionCommandCard(
                     Text(
                         text = stringResource(R.string.action_reconnect),
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

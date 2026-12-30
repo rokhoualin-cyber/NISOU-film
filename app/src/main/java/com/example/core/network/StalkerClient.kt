@@ -61,8 +61,11 @@ class StalkerClient(private val httpClient: OkHttpClient) {
                 err !is IptvError.ServerUnavailable && err !is IptvError.ConnectTimeout
             return@withContext VerificationStepResult(
                 serverReachable = reachable,
+                httpReachable = reachable,
                 usesPlainHttp = usesHttp,
-                error = err
+                error = err,
+                failedStage = if (reachable) "Auth" else "HTTP",
+                httpStatusCode = err.httpStatusCode
             )
         }
 
@@ -72,47 +75,61 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         if (profileErr is IptvError.Unauthorized || profileErr is IptvError.Forbidden) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
+                httpReachable = true,
                 authValid = false,
                 usesPlainHttp = usesHttp,
-                error = profileErr
+                error = profileErr,
+                failedStage = "Auth",
+                httpStatusCode = profileErr.httpStatusCode
             )
         }
         val profileBlocked = profileBody?.contains("\"blocked\":1", true) == true
         if (profileBlocked) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
+                httpReachable = true,
                 authValid = false,
                 usesPlainHttp = usesHttp,
-                error = IptvError.SessionExpired()
+                error = IptvError.SessionExpired(),
+                failedStage = "Auth"
             )
         }
+
+        kotlinx.coroutines.delay(250L)
 
         // Step 3: Probe tiny live sample (max 3 channels)
         val (items, listErr) = fetchChannelsInternal(-1L, resolvedEndpoint, cleanMac, token, maxItems = 3)
         if (listErr != null) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
+                httpReachable = true,
                 authValid = true,
                 usesPlainHttp = usesHttp,
-                error = listErr
+                error = listErr,
+                failedStage = "Live",
+                httpStatusCode = listErr.httpStatusCode
             )
         }
         if (items.isEmpty()) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
+                httpReachable = true,
                 authValid = true,
                 usesPlainHttp = usesHttp,
-                error = IptvError.EmptyResponse("Portal connected, but returned 0 channels.")
+                error = IptvError.EmptyResponse("Portal connected, but returned 0 channels."),
+                failedStage = "Live"
             )
         }
 
         val protoNote = if (usesHttp) " (Unencrypted HTTP)" else " (HTTPS)"
         VerificationStepResult(
             serverReachable = true,
+            httpReachable = true,
             authValid = true,
             sampleStreamsVerified = items.size,
             usesPlainHttp = usesHttp,
-            summaryMessage = "Stalker handshake, MAG profile & ${items.size} sample channels verified$protoNote."
+            summaryMessage = "Stalker handshake, MAG profile & ${items.size} sample channels verified$protoNote.",
+            httpStatusCode = 200
         )
     }
 
@@ -169,9 +186,11 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         }
     }
 
-    private fun handshake(endpoint: String, mac: String): Pair<String?, IptvError?> {
+    private suspend fun handshake(endpoint: String, mac: String): Pair<String?, IptvError?> {
         val url = "$endpoint?type=stb&action=handshake&token=&JsHttpRequest=1-xml"
-        val (body, err) = executeStalkerGet(url, mac, token = null)
+        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+            executeStalkerGet(url, mac, token = null)
+        }
         if (err != null) return null to err
         val token = runCatching {
             JSONObject(body.orEmpty()).optJSONObject("js")?.optString("token")
@@ -183,7 +202,7 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         }
     }
 
-    private fun fetchChannelsInternal(
+    private suspend fun fetchChannelsInternal(
         subscriptionId: Long,
         endpoint: String,
         mac: String,
@@ -191,7 +210,9 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         maxItems: Int
     ): Pair<List<MediaItemUi>, IptvError?> {
         val url = "$endpoint?type=itv&action=get_all_channels&JsHttpRequest=1-xml"
-        val (body, err) = executeStalkerGet(url, mac, token)
+        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+            executeStalkerGet(url, mac, token)
+        }
         if (err != null) return emptyList<MediaItemUi>() to err
         val dataArray = runCatching {
             JSONObject(body.orEmpty()).optJSONObject("js")?.optJSONArray("data")
@@ -236,14 +257,28 @@ class StalkerClient(private val httpClient: OkHttpClient) {
                 .url(url)
                 .header("Cookie", "mac=$encodedMac; stb_lang=en; timezone=UTC")
                 .header("X-User-Agent", "Model: MAG250; Link: WiFi")
+                .header("Connection", "close")
             if (!token.isNullOrBlank()) {
                 reqBuilder.header("Authorization", "Bearer $token")
             }
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 when {
-                    resp.code == 401 -> null to IptvError.StalkerTokenFailure("Invalid Stalker token or unauthorized MAC (HTTP 401).")
-                    !resp.isSuccessful -> null to IptvErrorMapper.fromHttpCode(resp.code)
+                    resp.code == 401 -> {
+                        com.example.core.security.RedactedLogger.logHttpEvent("STALKER", url, resp.code, "Unauthorized MAC/token")
+                        null to IptvError.StalkerTokenFailure("Invalid Stalker token or unauthorized MAC (HTTP 401).")
+                    }
+                    !resp.isSuccessful -> {
+                        val snippet = NisouHttpClient.extractErrorSnippet(resp)
+                        val retryAfter = NisouHttpClient.parseRetryAfterSeconds(resp)
+                        com.example.core.security.RedactedLogger.logHttpEvent("STALKER", url, resp.code, snippet)
+                        null to IptvErrorMapper.fromHttpCode(
+                            code = resp.code,
+                            serverSnippet = snippet,
+                            retryAfterSec = retryAfter
+                        )
+                    }
                     else -> {
+                        com.example.core.security.RedactedLogger.logHttpEvent("STALKER", url, resp.code)
                         val txt = resp.body?.string()
                         if (txt.isNullOrBlank()) null to IptvError.EmptyResponse()
                         else txt to null

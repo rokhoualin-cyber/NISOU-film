@@ -105,6 +105,11 @@
     <string name="action_test_dns">إعادة اختبار DNS</string>
     <string name="action_reconnect">إعادة الاتصال</string>
     <string name="dns_resolved">تم حل النطاق</string>
+    <string name="sub_status_rate_limited">محدود مؤقتاً</string>
+    <string name="sub_status_gateway_error">الخادم مشغول</string>
+    <string name="dns_ok_not_connected">نجح DNS لكن فشل الاتصال بالخادم — الاشتراك غير متصل.</string>
+    <string name="dns_ok_conn_failed_badge">فشل الاتصال</string>
+    <string name="sub_status_auth_error">خطأ مصادقة</string>
     <string name="dns_unresolved">لم يتم حل النطاق</string>
     <string name="dns_timeout">انتهت مهلة الاتصال</string>
     <string name="dns_revert_system">الرجوع إلى DNS النظام</string>

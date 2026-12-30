@@ -56,4 +56,52 @@ object RedactedLogger {
         if (clean.length < 6) return "***"
         return clean.take(5) + ":**:**:**" + clean.takeLast(2)
     }
+
+    /**
+     * Redacts sensitive query keys/credentials inside arbitrary plain-text error snippets
+     * without destroying readable server error messages.
+     */
+    fun redactText(raw: String): String {
+        return raw
+            .replace(
+                Regex("(?i)(password|pass|username|user|token|auth|key|mac|signature)=([^&\\s\"'<>]+)"),
+                "$1=***"
+            )
+            .replace(
+                Regex("(?i)https?://[^\\s\"'<>]+"),
+                { match -> redactUrl(match.value) }
+            )
+            .trim()
+    }
+
+    @Volatile
+    var logSink: ((String) -> Unit)? = null
+
+    fun logHttpEvent(
+        stage: String,
+        rawUrl: String,
+        statusCode: Int,
+        snippet: String? = null
+    ) {
+        val safeUrl = redactUrl(rawUrl)
+        val safeSnippet = snippet?.let { redactText(it).take(160) }?.takeIf { it.isNotBlank() }
+        val line = buildString {
+            append("[")
+            append(stage)
+            append("] HTTP ")
+            append(statusCode)
+            append(" ")
+            append(safeUrl)
+            if (safeSnippet != null) {
+                append(" | ")
+                append(safeSnippet)
+            }
+        }
+        val sink = logSink
+        if (sink != null) {
+            sink.invoke(line)
+        } else {
+            runCatching { android.util.Log.i("NISOU4K_HTTP", line) }
+        }
+    }
 }

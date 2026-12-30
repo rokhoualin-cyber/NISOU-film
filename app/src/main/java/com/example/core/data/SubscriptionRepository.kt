@@ -226,10 +226,29 @@ class SubscriptionRepository(
             )
         }
 
+        val playlistReadTimeout = maxOf(settings.connectionTimeoutSec, 45).coerceIn(30, 90)
         val client = NisouHttpClient.create(
             timeoutSeconds = settings.connectionTimeoutSec,
             customDnsHost = dnsConfig,
-            dnsBackendOverride = primaryDnsBackend
+            dnsBackendOverride = primaryDnsBackend,
+            forceHttp11 = true
+        )
+        val playlistClient = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = dnsConfig,
+            dnsBackendOverride = primaryDnsBackend,
+            readTimeoutSeconds = playlistReadTimeout,
+            forceHttp11 = true,
+            disableGzip = true
+        )
+        val fallbackPlaylistClient = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = dnsConfig,
+            dnsBackendOverride = primaryDnsBackend,
+            readTimeoutSeconds = playlistReadTimeout,
+            userAgentOverride = NisouHttpClient.PLAYER_FALLBACK_USER_AGENT,
+            forceHttp11 = true,
+            disableGzip = true
         )
 
         val rawResult = when (summary.type) {
@@ -239,7 +258,13 @@ class SubscriptionRepository(
             ProtocolType.STALKER -> StalkerClient(client).verifyFast(
                 summary.serverUrl, summary.macAddress
             )
-            ProtocolType.M3U, ProtocolType.M3U8 -> verifyM3uSample(client, summary.serverUrl, subscriptionId)
+            ProtocolType.M3U, ProtocolType.M3U8 -> verifyM3uSample(
+                apiClient = client,
+                playlistClient = playlistClient,
+                fallbackPlaylistClient = fallbackPlaylistClient,
+                rawUrl = summary.serverUrl,
+                subId = subscriptionId
+            )
         }
 
         val result = rawResult.copy(
@@ -286,51 +311,116 @@ class SubscriptionRepository(
         val entity = dao.getById(subscriptionId)
             ?: return@withContext CatalogSyncResult(0, 0, 0, IptvError.Unknown("Subscription not found."))
         val summary = entity.toSummary()
+        val playlistReadTimeout = maxOf(settings.connectionTimeoutSec, 45).coerceIn(30, 90)
         val client = NisouHttpClient.create(
             timeoutSeconds = settings.connectionTimeoutSec,
             customDnsHost = settings.effectiveDnsConfig,
-            dnsBackendOverride = dnsBackendOverride
+            dnsBackendOverride = dnsBackendOverride,
+            forceHttp11 = true
+        )
+        val playlistClient = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = settings.effectiveDnsConfig,
+            dnsBackendOverride = dnsBackendOverride,
+            readTimeoutSeconds = playlistReadTimeout,
+            forceHttp11 = true,
+            disableGzip = true
+        )
+        val fallbackPlaylistClient = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = settings.effectiveDnsConfig,
+            dnsBackendOverride = dnsBackendOverride,
+            readTimeoutSeconds = playlistReadTimeout,
+            userAgentOverride = NisouHttpClient.PLAYER_FALLBACK_USER_AGENT,
+            forceHttp11 = true,
+            disableGzip = true
         )
         val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
         var fatalError: IptvError? = null
+        var partialError: IptvError? = null
 
         when (summary.type) {
             ProtocolType.XTREAM -> {
                 val xtream = XtreamClient(client)
+                // STRICT ORDER: Load Live FIRST. Do NOT request Movies/Series if Live fails!
                 val (liveItems, liveErr) = xtream.fetchLiveStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                if (liveItems.isNotEmpty()) mediaDao.insertAllIgnore(liveItems.map { it.toEntity() })
-                val (movieItems, movieErr) = xtream.fetchVodStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                if (movieItems.isNotEmpty()) mediaDao.insertAllIgnore(movieItems.map { it.toEntity() })
-                val (seriesItems, seriesErr) = xtream.fetchSeries(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                if (seriesItems.isNotEmpty()) mediaDao.insertAllIgnore(seriesItems.map { it.toEntity() })
-                if (liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty()) {
-                    fatalError = liveErr ?: movieErr ?: seriesErr
+                if (liveErr != null && liveItems.isEmpty()) {
+                    fatalError = liveErr
+                } else {
+                    if (liveItems.isNotEmpty()) mediaDao.insertAllIgnore(liveItems.map { it.toEntity() })
+                    kotlinx.coroutines.delay(350L)
+                    val (movieItems, movieErr) = xtream.fetchVodStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
+                    if (movieItems.isNotEmpty()) mediaDao.insertAllIgnore(movieItems.map { it.toEntity() })
+                    else if (movieErr != null) partialError = movieErr
+
+                    kotlinx.coroutines.delay(350L)
+                    val (seriesItems, seriesErr) = xtream.fetchSeries(subscriptionId, summary.serverUrl, summary.username, summary.password)
+                    if (seriesItems.isNotEmpty()) mediaDao.insertAllIgnore(seriesItems.map { it.toEntity() })
+                    else if (seriesErr != null && partialError == null) partialError = seriesErr
+
+                    if (liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty()) {
+                        fatalError = liveErr ?: movieErr ?: seriesErr ?: IptvError.EmptyResponse()
+                    }
                 }
             }
             ProtocolType.STALKER -> {
                 val (items, err) = StalkerClient(client).fetchLiveChannels(subscriptionId, summary.serverUrl, summary.macAddress)
                 if (items.isNotEmpty()) mediaDao.insertAllIgnore(items.map { it.toEntity() })
-                else fatalError = err
+                else fatalError = err ?: IptvError.EmptyResponse()
             }
             ProtocolType.M3U, ProtocolType.M3U8 -> {
-                val (items, err) = fetchM3uFull(client, summary.serverUrl, subscriptionId)
-                if (items.isNotEmpty()) mediaDao.insertAllIgnore(items.map { it.toEntity() })
-                else fatalError = err
+                val parsedXtream = parseXtreamGetPhp(summary.serverUrl)
+                if (parsedXtream != null) {
+                    // Fast path: Xtream player_api.php avoids PHP stalling on huge get.php M3U files.
+                    // STRICT ORDER: Load Live FIRST. Do NOT fetch Movies/Series if Live fails!
+                    val xtream = XtreamClient(playlistClient)
+                    val (liveItems, liveErr) = xtream.fetchLiveStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
+                    if (liveErr != null && liveItems.isEmpty()) {
+                        // Fall back cleanly to direct M3U fetch on same exact URL (never mutated!)
+                        val (m3uItems, m3uErr) = fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                        if (m3uItems.isNotEmpty()) mediaDao.insertAllIgnore(m3uItems.map { it.toEntity() })
+                        else fatalError = m3uErr ?: liveErr
+                    } else {
+                        if (liveItems.isNotEmpty()) mediaDao.insertAllIgnore(liveItems.map { it.toEntity() })
+                        kotlinx.coroutines.delay(350L)
+                        val (movieItems, movieErr) = xtream.fetchVodStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username, parsedXtream.password)
+                        if (movieItems.isNotEmpty()) mediaDao.insertAllIgnore(movieItems.map { it.toEntity() })
+                        else if (movieErr != null) partialError = movieErr
+
+                        kotlinx.coroutines.delay(350L)
+                        val (seriesItems, seriesErr) = xtream.fetchSeries(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username, parsedXtream.password)
+                        if (seriesItems.isNotEmpty()) mediaDao.insertAllIgnore(seriesItems.map { it.toEntity() })
+                        else if (seriesErr != null && partialError == null) partialError = seriesErr
+
+                        if (liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty()) {
+                            val (m3uItems, m3uErr) = fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                            if (m3uItems.isNotEmpty()) mediaDao.insertAllIgnore(m3uItems.map { it.toEntity() })
+                            else fatalError = m3uErr ?: liveErr ?: movieErr ?: seriesErr ?: IptvError.EmptyResponse()
+                        }
+                    }
+                } else {
+                    val (items, err) = fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                    if (items.isNotEmpty()) mediaDao.insertAllIgnore(items.map { it.toEntity() })
+                    else fatalError = err ?: IptvError.EmptyResponse()
+                }
             }
         }
 
         val liveCount = mediaDao.countByType(MediaType.LIVE.name)
         val movieCount = mediaDao.countByType(MediaType.MOVIE.name)
         val seriesCount = mediaDao.countByType(MediaType.SERIES.name)
-        val hasAny = liveCount + movieCount + seriesCount > 0
-        if (fatalError != null && !hasAny) {
+        // ALWAYS report ERROR honestly if fatalError happened — while preserving existing cached DB rows & counts!
+        if (fatalError != null) {
             dao.update(
                 entity.copy(
                     status = SubscriptionStatus.ERROR.name,
                     lastUpdatedEpochMs = System.currentTimeMillis(),
                     lastErrorCode = fatalError.code,
                     lastErrorMessage = fatalError.title,
-                    lastErrorSuggestion = fatalError.suggestion
+                    lastErrorSuggestion = fatalError.suggestion,
+                    liveCount = liveCount,
+                    movieCount = movieCount,
+                    seriesCount = seriesCount
                 )
             )
             CatalogSyncResult(liveCount, movieCount, seriesCount, fatalError)
@@ -347,7 +437,7 @@ class SubscriptionRepository(
                     seriesCount = seriesCount
                 )
             )
-            CatalogSyncResult(liveCount, movieCount, seriesCount, null)
+            CatalogSyncResult(liveCount, movieCount, seriesCount, partialError)
         }
     }
 
@@ -390,10 +480,29 @@ class SubscriptionRepository(
         val entity = dao.getById(subscriptionId)
             ?: return@withContext 0 to IptvError.Unknown("Subscription not found.")
         val summary = entity.toSummary()
+        val playlistReadTimeout = maxOf(settings.connectionTimeoutSec, 45).coerceIn(30, 90)
         val client = NisouHttpClient.create(
             timeoutSeconds = settings.connectionTimeoutSec,
             customDnsHost = settings.effectiveDnsConfig,
-            dnsBackendOverride = dnsBackendOverride
+            dnsBackendOverride = dnsBackendOverride,
+            forceHttp11 = true
+        )
+        val playlistClient = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = settings.effectiveDnsConfig,
+            dnsBackendOverride = dnsBackendOverride,
+            readTimeoutSeconds = playlistReadTimeout,
+            forceHttp11 = true,
+            disableGzip = true
+        )
+        val fallbackPlaylistClient = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = settings.effectiveDnsConfig,
+            dnsBackendOverride = dnsBackendOverride,
+            readTimeoutSeconds = playlistReadTimeout,
+            userAgentOverride = NisouHttpClient.PLAYER_FALLBACK_USER_AGENT,
+            forceHttp11 = true,
+            disableGzip = true
         )
 
         val (items, error) = when (summary.type) {
@@ -409,7 +518,19 @@ class SubscriptionRepository(
                 StalkerClient(client).fetchLiveChannels(subscriptionId, summary.serverUrl, summary.macAddress)
             }
             ProtocolType.M3U, ProtocolType.M3U8 -> {
-                fetchM3uFull(client, summary.serverUrl, subscriptionId)
+                val parsedXtream = parseXtreamGetPhp(summary.serverUrl)
+                if (parsedXtream != null) {
+                    val xtream = XtreamClient(playlistClient)
+                    val apiRes = when (targetType) {
+                        MediaType.MOVIE -> xtream.fetchVodStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
+                        MediaType.SERIES -> xtream.fetchSeries(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
+                        else -> xtream.fetchLiveStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
+                    }
+                    if (apiRes.first.isNotEmpty() || apiRes.second == null) apiRes
+                    else fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                } else {
+                    fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                }
             }
         }
 
@@ -447,8 +568,16 @@ class SubscriptionRepository(
         items.size to null
     }
 
-    private fun verifyM3uSample(
-        client: okhttp3.OkHttpClient,
+    private fun parseXtreamGetPhp(rawUrl: String): com.example.core.network.ParsedXtreamUrl? {
+        if (!rawUrl.contains("get.php", ignoreCase = true)) return null
+        val parsed = NisouHttpClient.parseXtreamInput(rawUrl).getOrNull() ?: return null
+        return if (!parsed.username.isNullOrBlank() && !parsed.password.isNullOrBlank()) parsed else null
+    }
+
+    private suspend fun verifyM3uSample(
+        apiClient: okhttp3.OkHttpClient,
+        playlistClient: okhttp3.OkHttpClient,
+        fallbackPlaylistClient: okhttp3.OkHttpClient,
         rawUrl: String,
         subId: Long
     ): VerificationStepResult {
@@ -472,6 +601,7 @@ class SubscriptionRepository(
                 } else {
                     VerificationStepResult(
                         serverReachable = true,
+                        httpReachable = true,
                         authValid = true,
                         sampleStreamsVerified = sample.size,
                         summaryMessage = "Verified local playlist & ${sample.size} sample streams."
@@ -482,37 +612,142 @@ class SubscriptionRepository(
             }
         }
 
-        val usesHttp = url.startsWith("http://", ignoreCase = true)
-        return try {
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return VerificationStepResult(
-                        serverReachable = true,
-                        usesPlainHttp = usesHttp,
-                        error = IptvErrorMapper.fromHttpCode(resp.code)
+        // Fast path: if user pasted an Xtream get.php link under M3U, try player_api.php on exact same host/scheme first
+        // so large dynamic M3U generation never causes unnecessary SOCKET_TIMEOUT.
+        val parsedXtream = parseXtreamGetPhp(url)
+        if (parsedXtream != null) {
+            val apiRes = XtreamClient(apiClient).verifyFast(
+                parsedXtream.serverBaseUrl,
+                parsedXtream.username!!,
+                parsedXtream.password!!
+            )
+            if (apiRes.error == null) {
+                return apiRes.copy(
+                    summaryMessage = "${apiRes.summaryMessage} (Fast Xtream API path)"
+                )
+            }
+            // Retry API once with player-compatible User-Agent + HTTP/1.1 on 512/502/503/504/403/406/timeout/reset
+            if (IptvErrorMapper.shouldTryPlayerFallback(apiRes.error)) {
+                kotlinx.coroutines.delay(IptvErrorMapper.retryDelayMs(apiRes.error, 0))
+                val uaRetry = XtreamClient(fallbackPlaylistClient).verifyFast(
+                    parsedXtream.serverBaseUrl,
+                    parsedXtream.username,
+                    parsedXtream.password
+                )
+                if (uaRetry.error == null) {
+                    return uaRetry.copy(
+                        summaryMessage = "${uaRetry.summaryMessage} (Player UA fallback)",
+                        attemptsUsed = apiRes.attemptsUsed + uaRetry.attemptsUsed,
+                        usedPlayerUserAgent = true
                     )
                 }
+            }
+        }
+
+        // Direct M3U / M3U8 sample probe with bounded smart retry + player UA fallback
+        var primaryAttempts = 0
+        var firstAttempt: VerificationStepResult? = null
+        while (primaryAttempts < 2) {
+            primaryAttempts++
+            val attemptRes = executeM3uSampleRequest(playlistClient, url, subId)
+            firstAttempt = attemptRes.copy(attemptsUsed = primaryAttempts)
+            if (attemptRes.error == null) return firstAttempt
+            // If error is eligible for player UA fallback, break and try fallback player UA immediately
+            if (IptvErrorMapper.shouldTryPlayerFallback(attemptRes.error)) break
+            if (!IptvErrorMapper.shouldRetry(attemptRes.error) || primaryAttempts >= 2) break
+            kotlinx.coroutines.delay(IptvErrorMapper.retryDelayMs(attemptRes.error, primaryAttempts - 1))
+        }
+
+        val initial = firstAttempt ?: return VerificationStepResult(
+            error = IptvError.Unknown("Playlist verification did not run."),
+            failedStage = "Live"
+        )
+        val err = initial.error ?: return initial
+        return if (IptvErrorMapper.shouldTryPlayerFallback(err)) {
+            kotlinx.coroutines.delay(IptvErrorMapper.retryDelayMs(err, 0))
+            val fallbackRes = executeM3uSampleRequest(fallbackPlaylistClient, url, subId)
+            fallbackRes.copy(
+                attemptsUsed = primaryAttempts + 1,
+                usedPlayerUserAgent = true,
+                summaryMessage = if (fallbackRes.error == null) {
+                    "${fallbackRes.summaryMessage} (Player UA fallback)"
+                } else fallbackRes.summaryMessage
+            )
+        } else {
+            initial
+        }
+    }
+
+    private fun executeM3uSampleRequest(
+        client: okhttp3.OkHttpClient,
+        url: String,
+        subId: Long
+    ): VerificationStepResult {
+        val usesHttp = url.startsWith("http://", ignoreCase = true)
+        val req = Request.Builder()
+            .url(url)
+            .header("Connection", "close")
+            .get()
+            .build()
+        val call = client.newCall(req)
+        return try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val snippet = NisouHttpClient.extractErrorSnippet(resp)
+                    val retryAfter = NisouHttpClient.parseRetryAfterSeconds(resp)
+                    com.example.core.security.RedactedLogger.logHttpEvent("M3U_SAMPLE", url, resp.code, snippet)
+                    return VerificationStepResult(
+                        serverReachable = true,
+                        httpReachable = true,
+                        usesPlainHttp = usesHttp,
+                        error = IptvErrorMapper.fromHttpCode(
+                            code = resp.code,
+                            serverSnippet = snippet,
+                            retryAfterSec = retryAfter
+                        ),
+                        failedStage = if (resp.code == 401 || resp.code == 403 || resp.code == 511) "Auth" else "Live",
+                        httpStatusCode = resp.code
+                    )
+                }
+                com.example.core.security.RedactedLogger.logHttpEvent("M3U_SAMPLE", url, resp.code)
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
                 val stream = resp.body?.byteStream()
-                    ?: return VerificationStepResult(serverReachable = true, usesPlainHttp = usesHttp, error = IptvError.EmptyResponse())
+                    ?: return VerificationStepResult(
+                        serverReachable = true,
+                        httpReachable = true,
+                        usesPlainHttp = usesHttp,
+                        error = IptvError.EmptyResponse(),
+                        failedStage = "Live",
+                        httpStatusCode = resp.code
+                    )
                 val sample = InputStreamReader(stream, Charsets.UTF_8).use { reader ->
                     M3uParser.parse(reader, subscriptionId = subId, maxItems = 3)
                 }
+                // Cancel immediately after extracting 3 sample items so we never stall draining a huge playlist!
+                runCatching { call.cancel() }
                 if (sample.isEmpty()) {
+                    val hint = if ("text/html" in contentType) {
+                        "Server returned an HTML page instead of an M3U playlist (possible panel block, Cloudflare challenge, or login page)."
+                    } else null
                     VerificationStepResult(
                         serverReachable = true,
+                        httpReachable = true,
                         authValid = true,
                         usesPlainHttp = usesHttp,
-                        error = IptvError.EmptyResponse()
+                        error = IptvError.EmptyResponse(hint),
+                        failedStage = "Live",
+                        httpStatusCode = resp.code
                     )
                 } else {
                     val protoNote = if (usesHttp) " (Unencrypted HTTP)" else " (HTTPS)"
                     VerificationStepResult(
                         serverReachable = true,
+                        httpReachable = true,
                         authValid = true,
                         sampleStreamsVerified = sample.size,
                         usesPlainHttp = usesHttp,
-                        summaryMessage = "Verified playlist reachability & ${sample.size} sample streams$protoNote."
+                        summaryMessage = "Verified playlist reachability & ${sample.size} sample streams$protoNote.",
+                        httpStatusCode = resp.code
                     )
                 }
             }
@@ -522,7 +757,30 @@ class SubscriptionRepository(
                 err !is IptvError.ConnectionRefused &&
                 err !is IptvError.ConnectTimeout &&
                 err !is IptvError.ServerUnavailable
-            VerificationStepResult(serverReachable = reachable, usesPlainHttp = usesHttp, error = err)
+            VerificationStepResult(
+                serverReachable = reachable,
+                httpReachable = reachable,
+                usesPlainHttp = usesHttp,
+                error = err,
+                failedStage = if (reachable) "Live" else "HTTP"
+            )
+        }
+    }
+
+    private suspend fun fetchM3uWithFallback(
+        playlistClient: okhttp3.OkHttpClient,
+        fallbackPlaylistClient: okhttp3.OkHttpClient,
+        rawUrl: String,
+        subId: Long
+    ): Pair<List<MediaItemUi>, IptvError?> {
+        val first = fetchM3uFull(playlistClient, rawUrl, subId)
+        if (first.first.isNotEmpty() || first.second == null) return first
+        val err = first.second ?: return first
+        return if (IptvErrorMapper.shouldTryPlayerFallback(err)) {
+            kotlinx.coroutines.delay(IptvErrorMapper.retryDelayMs(err, 0))
+            fetchM3uFull(fallbackPlaylistClient, rawUrl, subId)
+        } else {
+            first
         }
     }
 
@@ -548,19 +806,40 @@ class SubscriptionRepository(
             }
         }
 
+        val req = Request.Builder()
+            .url(url)
+            .header("Connection", "close")
+            .get()
+            .build()
+        val call = client.newCall(req)
         return try {
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    return emptyList<MediaItemUi>() to IptvErrorMapper.fromHttpCode(resp.code)
+                    val snippet = NisouHttpClient.extractErrorSnippet(resp)
+                    val retryAfter = NisouHttpClient.parseRetryAfterSeconds(resp)
+                    com.example.core.security.RedactedLogger.logHttpEvent("M3U_FULL", url, resp.code, snippet)
+                    return emptyList<MediaItemUi>() to IptvErrorMapper.fromHttpCode(
+                        code = resp.code,
+                        serverSnippet = snippet,
+                        retryAfterSec = retryAfter
+                    )
                 }
+                com.example.core.security.RedactedLogger.logHttpEvent("M3U_FULL", url, resp.code)
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
                 val stream = resp.body?.byteStream()
                     ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
                 val items = InputStreamReader(stream, Charsets.UTF_8).use { reader ->
                     M3uParser.parse(reader, subscriptionId = subId, maxItems = 15000)
                 }
-                if (items.isEmpty()) emptyList<MediaItemUi>() to IptvError.EmptyResponse()
-                else items to null
+                runCatching { call.cancel() }
+                if (items.isEmpty()) {
+                    val hint = if ("text/html" in contentType) {
+                        "Server returned an HTML page instead of an M3U playlist."
+                    } else null
+                    emptyList<MediaItemUi>() to IptvError.EmptyResponse(hint)
+                } else {
+                    items to null
+                }
             }
         } catch (t: Throwable) {
             emptyList<MediaItemUi>() to IptvErrorMapper.fromThrowable(t)

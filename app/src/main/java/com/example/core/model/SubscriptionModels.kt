@@ -17,37 +17,80 @@ enum class SubscriptionStatus {
 sealed class IptvError(
     val code: String,
     val title: String,
-    val suggestion: String
+    val suggestion: String,
+    val retryAfterSec: Int? = null,
+    val httpStatusCode: Int? = null
 ) {
-    class Unauthorized(detail: String? = null) : IptvError(
-        "HTTP_401",
-        detail ?: "Authentication failed (HTTP 401).",
-        "Verify your username and password with your IPTV provider."
+    class Unauthorized(detail: String? = null, statusCode: Int = 401) : IptvError(
+        "HTTP_$statusCode",
+        detail ?: "Authentication failed (HTTP $statusCode).",
+        "Verify your username and password with your IPTV provider.",
+        httpStatusCode = statusCode
     )
     class Forbidden(detail: String? = null) : IptvError(
         "HTTP_403",
         detail ?: "Access forbidden by server (HTTP 403).",
-        "Your account may be expired, IP-restricted, or blocked by provider rules."
+        "Your account may be expired, IP-restricted, or rejecting the request headers."
     )
     class NotFound(detail: String? = null) : IptvError(
         "HTTP_404",
         detail ?: "Endpoint or playlist not found (HTTP 404).",
         "Check the server URL, port, and playlist path."
     )
-    class RateLimited : IptvError(
+    class NotAcceptable(detail: String? = null) : IptvError(
+        "HTTP_406",
+        detail ?: "Request rejected by panel filter (HTTP 406).",
+        "The server rejected the client headers or User-Agent."
+    )
+    class RateLimited(detail: String? = null, retryAfterSec: Int? = null) : IptvError(
         "HTTP_429",
-        "Too many requests (HTTP 429).",
-        "Wait briefly before testing or refreshing again."
+        detail ?: "Too many requests (HTTP 429).",
+        "Wait 30–60 seconds before testing or refreshing again.",
+        retryAfterSec = retryAfterSec
     )
-    class ServerError(statusCode: Int) : IptvError(
+    class ProviderBlockedOrRateLimited512(
+        detail: String? = null,
+        retryAfterSec: Int? = null
+    ) : IptvError(
+        "HTTP_512",
+        detail ?: "Panel throttled or rejected the request (HTTP 512).",
+        "Common on IPTV panels when too many requests arrive quickly, the account reached max connections, or the User-Agent/IP is blocked. Wait 30–60s and retry, check active devices, or try another network/DNS.",
+        retryAfterSec = retryAfterSec
+    )
+    class BadGateway502(detail: String? = null) : IptvError(
+        "HTTP_502",
+        detail ?: "Bad Gateway (HTTP 502): upstream IPTV server returned an invalid response.",
+        "The proxy/CDN is reachable, but the provider panel behind it is down or restarting. Retry shortly."
+    )
+    class ServiceUnavailable503(
+        detail: String? = null,
+        retryAfterSec: Int? = null
+    ) : IptvError(
+        "HTTP_503",
+        detail ?: "Service Unavailable (HTTP 503): IPTV panel is overloaded or in maintenance.",
+        "Wait briefly and retry. If it persists, the provider server is temporarily unavailable.",
+        retryAfterSec = retryAfterSec
+    )
+    class GatewayTimeout504(detail: String? = null) : IptvError(
+        "HTTP_504",
+        detail ?: "Gateway Timeout (HTTP 504): upstream IPTV panel took too long to respond.",
+        "The playlist/API response stalled behind the server proxy. Try increasing timeout in Settings or retry shortly."
+    )
+    class CloudflareOriginError(statusCode: Int, detail: String? = null) : IptvError(
         "HTTP_$statusCode",
-        "Provider server error (HTTP $statusCode).",
-        "The IPTV server is experiencing an outage. Try again later."
+        detail ?: "Proxy/Cloudflare origin error (HTTP $statusCode).",
+        "The domain resolved through its proxy, but the origin IPTV panel failed to respond."
     )
-    class WafBlocked : IptvError(
-        "HTTP_884",
-        "Blocked by WAF / Proxy firewall (HTTP 884).",
-        "The host firewall rejected the request. Try an optional DNS server or contact your provider."
+    class ServerError(statusCode: Int, detail: String? = null) : IptvError(
+        "HTTP_$statusCode",
+        detail ?: "Provider server error (HTTP $statusCode).",
+        "The IPTV server returned an internal error. Try again later or contact your provider."
+    )
+    class WafBlocked(detail: String? = null, statusCode: Int = 884) : IptvError(
+        "HTTP_$statusCode",
+        detail ?: "Blocked by WAF / Proxy firewall (HTTP $statusCode).",
+        "The host firewall rejected the request. Check credentials, playlist path, or try another network/DNS.",
+        httpStatusCode = statusCode
     )
     class ConnectionReset : IptvError(
         "ECONNRESET",
@@ -187,5 +230,10 @@ data class VerificationStepResult(
     val syncedSeriesCount: Int? = null,
     val error: IptvError? = null,
     val summaryMessage: String = "",
-    val expiryEpochMs: Long? = null
+    val expiryEpochMs: Long? = null,
+    val failedStage: String? = null,
+    val attemptsUsed: Int = 1,
+    val usedPlayerUserAgent: Boolean = false,
+    val httpReachable: Boolean = false,
+    val httpStatusCode: Int? = null
 )

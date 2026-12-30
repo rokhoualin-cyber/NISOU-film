@@ -105,6 +105,11 @@
     <string name="action_test_dns">Test DNS</string>
     <string name="action_reconnect">Reconnect</string>
     <string name="dns_resolved">DNS Resolved</string>
+    <string name="sub_status_rate_limited">Panel Limited</string>
+    <string name="sub_status_gateway_error">Server Busy</string>
+    <string name="dns_ok_not_connected">DNS resolved, but server connection failed — subscription is NOT connected.</string>
+    <string name="dns_ok_conn_failed_badge">Connection failed</string>
+    <string name="sub_status_auth_error">Auth Error</string>
     <string name="dns_unresolved">DNS Unresolved</string>
     <string name="dns_timeout">DNS Timeout</string>
     <string name="dns_revert_system">Use System DNS</string>

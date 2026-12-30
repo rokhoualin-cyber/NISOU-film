@@ -62,7 +62,7 @@ class NisouCoreUnitTest {
         assertTrue(IptvErrorMapper.fromHttpCode(404) is IptvError.NotFound)
         assertTrue(IptvErrorMapper.fromHttpCode(429) is IptvError.RateLimited)
         assertTrue(IptvErrorMapper.fromHttpCode(500) is IptvError.ServerError)
-        assertTrue(IptvErrorMapper.fromHttpCode(503) is IptvError.ServerError)
+        assertTrue(IptvErrorMapper.fromHttpCode(503) is IptvError.ServiceUnavailable503)
         assertTrue(IptvErrorMapper.fromHttpCode(884) is IptvError.WafBlocked)
 
         assertTrue(IptvErrorMapper.fromThrowable(UnknownHostException()) is IptvError.DnsFailure)
@@ -287,5 +287,159 @@ class NisouCoreUnitTest {
             "http://panel.example:8080/series/alice/secret/4521.mp4"
         )
         assertEquals("4521", id)
+    }
+
+    @Test
+    fun httpClient_appliesPlaylistReadTimeoutAndFallbackUserAgent() {
+        var receivedUa = ""
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val thread = Thread {
+            try {
+                server.accept().use { sock ->
+                    val reader = sock.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("User-Agent:", ignoreCase = true)) {
+                            receivedUa = line.substringAfter(':').trim()
+                        }
+                    }
+                    val body = "#EXTM3U\n"
+                    val response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body"
+                    sock.getOutputStream().write(response.toByteArray())
+                    sock.getOutputStream().flush()
+                }
+            } catch (_: Exception) {
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        try {
+            val client = NisouHttpClient.create(
+                timeoutSeconds = 12,
+                readTimeoutSeconds = 45,
+                userAgentOverride = NisouHttpClient.PLAYER_FALLBACK_USER_AGENT
+            )
+            assertEquals(12_000, client.connectTimeoutMillis)
+            assertEquals(45_000, client.readTimeoutMillis)
+
+            val req = okhttp3.Request.Builder()
+                .url("http://127.0.0.1:${server.localPort}/test.m3u")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                assertEquals(200, resp.code)
+            }
+            thread.join(2000)
+            assertEquals(NisouHttpClient.PLAYER_FALLBACK_USER_AGENT, receivedUa)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun errorMapper_handles512And502And503And504And52xWithSnippetsAndRetryAfter() {
+        val e512 = IptvErrorMapper.fromHttpCode(512, serverSnippet = "Rate limit exceeded", retryAfterSec = 3)
+        assertTrue(e512 is IptvError.ProviderBlockedOrRateLimited512)
+        assertEquals("HTTP_512", e512.code)
+        assertTrue(e512.title.contains("Rate limit exceeded"))
+        assertTrue(IptvErrorMapper.shouldRetry(e512))
+        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e512))
+        assertTrue(IptvErrorMapper.isWarningCode(e512.code))
+        assertEquals(3000L, IptvErrorMapper.retryDelayMs(e512, 0))
+
+        val e502 = IptvErrorMapper.fromHttpCode(502, serverSnippet = "Bad origin")
+        assertTrue(e502 is IptvError.BadGateway502)
+        assertEquals("HTTP_502", e502.code)
+        assertTrue(IptvErrorMapper.shouldRetry(e502))
+        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e502))
+        assertTrue(IptvErrorMapper.isWarningCode(e502.code))
+
+        val e503 = IptvErrorMapper.fromHttpCode(503, serverSnippet = "Maintenance")
+        assertTrue(e503 is IptvError.ServiceUnavailable503)
+        assertEquals("HTTP_503", e503.code)
+        assertTrue(IptvErrorMapper.shouldRetry(e503))
+
+        val e504 = IptvErrorMapper.fromHttpCode(504, serverSnippet = "Origin timeout")
+        assertTrue(e504 is IptvError.GatewayTimeout504)
+        assertEquals("HTTP_504", e504.code)
+        assertTrue(IptvErrorMapper.shouldRetry(e504))
+
+        val e522 = IptvErrorMapper.fromHttpCode(522)
+        assertTrue(e522 is IptvError.CloudflareOriginError)
+        assertEquals("HTTP_522", e522.code)
+        assertTrue(IptvErrorMapper.isWarningCode(e522.code))
+
+        val e406 = IptvErrorMapper.fromHttpCode(406)
+        assertTrue(e406 is IptvError.NotAcceptable)
+        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e406))
+        assertFalse(IptvErrorMapper.shouldRetry(e406))
+        assertFalse(IptvErrorMapper.isWarningCode("HTTP_401"))
+    }
+
+    @Test
+    fun diagnoseDns_retriesOnceOnTransientTimeoutWithoutChangingHost() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val transientBackend = com.example.core.network.DnsLookupBackend { host ->
+            assertEquals("premium.pro4ott.com", host)
+            if (attempts.incrementAndGet() == 1) {
+                throw java.net.SocketTimeoutException("DNS timeout")
+            }
+            listOf(java.net.InetAddress.getByName("192.142.27.137"))
+        }
+        val res = NisouHttpClient.diagnoseDns(
+            rawUrl = "http://premium.pro4ott.com:2052/get.php",
+            customDnsHost = "",
+            timeoutSeconds = 3,
+            backendOverride = transientBackend
+        )
+        assertEquals(2, attempts.get())
+        assertEquals(com.example.core.model.DnsCheckStatus.RESOLVED, res.status)
+        assertEquals("premium.pro4ott.com", res.hostname)
+        assertEquals(listOf("192.142.27.137"), res.ipv4Addresses)
+    }
+
+    @Test
+    fun errorMapper_handles511And885AndDiagnosticCategories() {
+        val e511 = IptvErrorMapper.fromHttpCode(511)
+        assertEquals("HTTP_511", e511.code)
+        assertEquals(511, e511.httpStatusCode)
+        assertEquals("AUTH_ERROR", IptvErrorMapper.diagnosticCategory(e511.code))
+
+        val e885 = IptvErrorMapper.fromHttpCode(885)
+        assertEquals("HTTP_885", e885.code)
+        assertEquals(885, e885.httpStatusCode)
+        assertFalse(IptvErrorMapper.shouldRetry(e885))
+
+        assertEquals("DNS_ERROR", IptvErrorMapper.diagnosticCategory("DNS_ERROR"))
+        assertEquals("HTTP_512", IptvErrorMapper.diagnosticCategory("HTTP_512"))
+        assertEquals("AUTH_ERROR", IptvErrorMapper.diagnosticCategory("HTTP_401", "Auth"))
+        assertEquals("AUTH_ERROR", IptvErrorMapper.diagnosticCategory("HTTP_403", "Live"))
+        assertEquals("LIVE_ERROR", IptvErrorMapper.diagnosticCategory("EMPTY_PLAYLIST", "Live"))
+        assertEquals("LIVE_ERROR", IptvErrorMapper.diagnosticCategory("SOCKET_TIMEOUT", "Live"))
+    }
+
+    @Test
+    fun redactedLogger_neverLeaksCredentialsInHttpLogs() {
+        val captured = mutableListOf<String>()
+        RedactedLogger.logSink = { captured.add(it) }
+        try {
+            RedactedLogger.logHttpEvent(
+                stage = "XTREAM",
+                rawUrl = "http://premium.pro4ott.com:2052/player_api.php?username=alice_vip&password=super_secret_pw&token=tok99",
+                statusCode = 512,
+                snippet = "Rejected request for user=alice_vip password=super_secret_pw mac=00:1A:79:AA:BB:CC"
+            )
+            assertEquals(1, captured.size)
+            val line = captured.first()
+            assertTrue(line.contains("HTTP 512"))
+            assertTrue(line.contains("premium.pro4ott.com:2052"))
+            assertFalse(line.contains("super_secret_pw"))
+            assertFalse(line.contains("alice_vip"))
+            assertFalse(line.contains("tok99"))
+            assertFalse(line.contains("00:1A:79:AA:BB:CC"))
+        } finally {
+            RedactedLogger.logSink = null
+        }
     }
 }

@@ -282,4 +282,376 @@ class ExampleRobolectricTest {
             result.seasons[2]!!.first().streamUrl
         )
     }
+
+    @Test
+    fun m3uGetPhp_verifiesAndSyncsViaPlayerApiWithoutMutatingUrl() = runTest {
+        val getPhpHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val playerApiHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = java.net.ServerSocket(0, 10, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        val requestLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val path = requestLine.split(" ").getOrNull(1).orEmpty()
+                        val body = when {
+                            path.startsWith("/get.php") -> {
+                                getPhpHits.incrementAndGet()
+                                Thread.sleep(100)
+                                "#EXTM3U"
+                            }
+                            path.startsWith("/player_api.php") && path.contains("action=get_live_streams") -> {
+                                playerApiHits.incrementAndGet()
+                                """[{"stream_id":101,"name":"BeIN 4K","category_name":"Sports","stream_icon":""}]"""
+                            }
+                            path.startsWith("/player_api.php") && path.contains("action=get_vod_streams") -> {
+                                playerApiHits.incrementAndGet()
+                                """[{"stream_id":202,"name":"Atlas Movie","category_name":"Movies","container_extension":"mp4"}]"""
+                            }
+                            path.startsWith("/player_api.php") && path.contains("action=get_series") -> {
+                                playerApiHits.incrementAndGet()
+                                """[{"series_id":303,"name":"Horizon","category_name":"Drama"}]"""
+                            }
+                            path.startsWith("/player_api.php") -> {
+                                playerApiHits.incrementAndGet()
+                                """{"user_info":{"auth":1,"status":"Active","max_connections":"1","active_cons":"0"}}"""
+                            }
+                            else -> ""
+                        }
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().write(bytes)
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val master = Room.inMemoryDatabaseBuilder(context, MasterDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dbManager = SubscriptionDatabaseManager(context)
+        val repo = com.example.core.data.SubscriptionRepository(master.subscriptionDao(), dbManager)
+
+        try {
+            val originalUrl = "http://127.0.0.1:${server.localPort}/get.php?username=demo&password=secret&type=m3u_plus"
+            val subId = repo.addOrUpdateSubscription(
+                name = "rt",
+                type = com.example.core.model.ProtocolType.M3U,
+                serverUrl = originalUrl,
+                username = "",
+                password = "",
+                macAddress = "",
+                makeActive = true
+            )
+
+            val verify = repo.verifySubscription(
+                subscriptionId = subId,
+                settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
+            )
+            assertNull(verify.error)
+            assertEquals(0, getPhpHits.get())
+            org.junit.Assert.assertTrue(playerApiHits.get() >= 2)
+
+            val sync = repo.syncAllCatalog(
+                subscriptionId = subId,
+                settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
+            )
+            assertNull(sync.error)
+            assertEquals(1, sync.liveCount)
+            assertEquals(1, sync.movieCount)
+            assertEquals(1, sync.seriesCount)
+
+            val saved = repo.allSubscriptions.first().first()
+            assertEquals(originalUrl, saved.serverUrl)
+            org.junit.Assert.assertTrue(saved.usesPlainHttp)
+            assertEquals(com.example.core.model.SubscriptionStatus.CONNECTED, saved.status)
+        } finally {
+            running.set(false)
+            server.close()
+            dbManager.clearAllCaches()
+            master.close()
+        }
+    }
+
+    @Test
+    fun m3uHtmlChallenge_failsHonestlyWithoutActiveStatus() = runTest {
+        val server = java.net.ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val body = "<html><body>Just a moment...</body></html>"
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().write(bytes)
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val master = Room.inMemoryDatabaseBuilder(context, MasterDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dbManager = SubscriptionDatabaseManager(context)
+        val repo = com.example.core.data.SubscriptionRepository(master.subscriptionDao(), dbManager)
+
+        try {
+            val subId = repo.addOrUpdateSubscription(
+                name = "html-test",
+                type = com.example.core.model.ProtocolType.M3U,
+                serverUrl = "http://127.0.0.1:${server.localPort}/playlist.m3u",
+                username = "",
+                password = "",
+                macAddress = "",
+                makeActive = true
+            )
+            val verify = repo.verifySubscription(
+                subscriptionId = subId,
+                settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
+            )
+            org.junit.Assert.assertNotNull(verify.error)
+            val saved = repo.allSubscriptions.first().first()
+            assertEquals(com.example.core.model.SubscriptionStatus.ERROR, saved.status)
+        } finally {
+            running.set(false)
+            server.close()
+            dbManager.clearAllCaches()
+            master.close()
+        }
+    }
+
+    @Test
+    fun m3uHttp512_retriesWithPlayerUserAgentAndPreservesSubscription() = runTest {
+        val server = java.net.ServerSocket(0, 6, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val seenUas = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        var ua = ""
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.startsWith("User-Agent:", ignoreCase = true)) {
+                                ua = h.substringAfter(':').trim()
+                            }
+                        }
+                        seenUas.add(ua)
+                        val isPlayerUa = ua.contains("VLC", ignoreCase = true)
+                        val resp = if (!isPlayerUa) {
+                            val body = "Blocked UA"
+                            "HTTP/1.1 512 Rate Limited\r\nContent-Type: text/plain\r\nRetry-After: 1\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        } else {
+                            val body = "#EXTM3U\n#EXTINF:-1 group-title=\"Sports\",Channel 1\nhttp://127.0.0.1/live/1.m3u8\n"
+                            "HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body"
+                        }
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val master = Room.inMemoryDatabaseBuilder(context, MasterDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dbManager = SubscriptionDatabaseManager(context)
+        val repo = com.example.core.data.SubscriptionRepository(master.subscriptionDao(), dbManager)
+
+        try {
+            val originalUrl = "http://127.0.0.1:${server.localPort}/playlist.m3u"
+            val subId = repo.addOrUpdateSubscription(
+                name = "yt",
+                type = com.example.core.model.ProtocolType.M3U,
+                serverUrl = originalUrl,
+                username = "",
+                password = "",
+                macAddress = "",
+                makeActive = true
+            )
+            val verify = repo.verifySubscription(
+                subscriptionId = subId,
+                settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
+            )
+            assertNull(verify.error)
+            org.junit.Assert.assertTrue(verify.usedPlayerUserAgent)
+            assertEquals(2, verify.attemptsUsed)
+            assertEquals(1, verify.sampleStreamsVerified)
+            val saved = repo.allSubscriptions.first().first()
+            assertEquals(originalUrl, saved.serverUrl)
+            assertEquals(com.example.core.model.SubscriptionStatus.CONNECTED, saved.status)
+        } finally {
+            running.set(false)
+            server.close()
+            dbManager.clearAllCaches()
+            master.close()
+        }
+    }
+
+    @Test
+    fun m3uHttp502_reportsRealServerSnippetAndNeverMarksConnected() = runTest {
+        val server = java.net.ServerSocket(0, 6, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val body = "<html><body>upstream panel offline</body></html>"
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().write(bytes)
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val master = Room.inMemoryDatabaseBuilder(context, MasterDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dbManager = SubscriptionDatabaseManager(context)
+        val repo = com.example.core.data.SubscriptionRepository(master.subscriptionDao(), dbManager)
+
+        try {
+            val originalUrl = "http://127.0.0.1:${server.localPort}/list.m3u"
+            val subId = repo.addOrUpdateSubscription(
+                name = "gw-test",
+                type = com.example.core.model.ProtocolType.M3U,
+                serverUrl = originalUrl,
+                username = "",
+                password = "",
+                macAddress = "",
+                makeActive = true
+            )
+            val verify = repo.verifySubscription(
+                subscriptionId = subId,
+                settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
+            )
+            org.junit.Assert.assertTrue(verify.dnsResult?.isReachableByDns == true)
+            org.junit.Assert.assertTrue(verify.error is com.example.core.model.IptvError.BadGateway502)
+            org.junit.Assert.assertTrue(verify.error!!.title.contains("upstream panel offline"))
+            val saved = repo.allSubscriptions.first().first()
+            assertEquals(originalUrl, saved.serverUrl)
+            assertEquals(com.example.core.model.SubscriptionStatus.ERROR, saved.status)
+            assertEquals("HTTP_502", saved.lastErrorCode)
+        } finally {
+            running.set(false)
+            server.close()
+            dbManager.clearAllCaches()
+            master.close()
+        }
+    }
+
+    @Test
+    fun xtreamLiveFailure_doesNotRequestMoviesOrSeries() = runTest {
+        val vodHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val seriesHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                        when {
+                            path.contains("action=get_vod_streams") -> vodHits.incrementAndGet()
+                            path.contains("action=get_series") -> seriesHits.incrementAndGet()
+                        }
+                        val body = "Panel busy"
+                        val resp = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val master = Room.inMemoryDatabaseBuilder(context, MasterDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dbManager = SubscriptionDatabaseManager(context)
+        val repo = com.example.core.data.SubscriptionRepository(master.subscriptionDao(), dbManager)
+
+        try {
+            val subId = repo.addOrUpdateSubscription(
+                name = "xt-busy",
+                type = com.example.core.model.ProtocolType.XTREAM,
+                serverUrl = "http://127.0.0.1:${server.localPort}",
+                username = "u",
+                password = "p",
+                macAddress = "",
+                makeActive = true
+            )
+            val sync = repo.syncAllCatalog(
+                subscriptionId = subId,
+                settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
+            )
+            org.junit.Assert.assertTrue(sync.error is com.example.core.model.IptvError.ServiceUnavailable503)
+            assertEquals(0, vodHits.get())
+            assertEquals(0, seriesHits.get())
+            val saved = repo.allSubscriptions.first().first()
+            assertEquals(com.example.core.model.SubscriptionStatus.ERROR, saved.status)
+            assertEquals("HTTP_503", saved.lastErrorCode)
+        } finally {
+            running.set(false)
+            server.close()
+            dbManager.clearAllCaches()
+            master.close()
+        }
+    }
 }

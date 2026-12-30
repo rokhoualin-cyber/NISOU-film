@@ -344,7 +344,7 @@ fun SeriesDetailDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.28f))
+                                        .background(RoyalMidnight.copy(alpha = 0.36f))
                                 )
                                 Text(
                                     text = "S.${ep.seasonNumber} E.${ep.episodeNumber}",

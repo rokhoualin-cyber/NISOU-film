@@ -51,7 +51,11 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             .addQueryParameter("password", password)
             .build()
 
-        val (body, authErr) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+        var authAttempts = 0
+        val (body, authErr) = NisouHttpClient.withBoundedRetry(
+            maxRetries = 1,
+            onAttempt = { authAttempts = it }
+        ) {
             executeGet(authUrl.toString())
         }
         if (authErr != null) {
@@ -61,15 +65,21 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 authErr !is IptvError.ConnectTimeout
             return@withContext VerificationStepResult(
                 serverReachable = reachable,
+                httpReachable = reachable,
                 usesPlainHttp = usesHttp,
-                error = authErr
+                error = authErr,
+                failedStage = if (reachable) "Auth" else "HTTP",
+                attemptsUsed = authAttempts.coerceAtLeast(1),
+                httpStatusCode = authErr.httpStatusCode
             )
         }
         if (body.isNullOrBlank()) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
                 usesPlainHttp = usesHttp,
-                error = IptvError.EmptyResponse()
+                error = IptvError.EmptyResponse(),
+                failedStage = "Auth",
+                attemptsUsed = authAttempts.coerceAtLeast(1)
             )
         }
 
@@ -77,7 +87,15 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             ?: return@withContext VerificationStepResult(
                 serverReachable = true,
                 usesPlainHttp = usesHttp,
-                error = IptvError.EmptyResponse("Server did not return valid Xtream JSON.")
+                error = IptvError.EmptyResponse(
+                    if (body.contains("<html", ignoreCase = true) || body.contains("cloudflare", ignoreCase = true)) {
+                        "Server returned an HTML/challenge page instead of Xtream JSON."
+                    } else {
+                        "Server did not return valid Xtream JSON."
+                    }
+                ),
+                failedStage = "Auth",
+                attemptsUsed = authAttempts.coerceAtLeast(1)
             )
 
         val userInfo = json.optJSONObject("user_info")
@@ -88,7 +106,9 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 serverReachable = true,
                 authValid = false,
                 usesPlainHttp = usesHttp,
-                error = IptvError.Unauthorized("Authentication failed: invalid Xtream username or password.")
+                error = IptvError.Unauthorized("Authentication failed: invalid Xtream username or password."),
+                failedStage = "Auth",
+                attemptsUsed = authAttempts.coerceAtLeast(1)
             )
         }
         if (statusText.equals("Expired", true) || statusText.equals("Banned", true)) {
@@ -96,10 +116,15 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 serverReachable = true,
                 authValid = false,
                 usesPlainHttp = usesHttp,
-                error = IptvError.SessionExpired()
+                error = IptvError.SessionExpired(),
+                failedStage = "Auth",
+                attemptsUsed = authAttempts.coerceAtLeast(1)
             )
         }
         val expEpoch = userInfo?.optString("exp_date")?.toLongOrNull()?.let { it * 1000L }
+
+        // Polite pause before live probe so strict panels don't return HTTP 512
+        kotlinx.coroutines.delay(250L)
 
         // Step 3: Probe tiny live sample (max 3 channels) — stop immediately on confirmation
         val sampleUrl = apiBase.newBuilder()
@@ -107,35 +132,51 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             .addQueryParameter("password", password)
             .addQueryParameter("action", "get_live_streams")
             .build()
-        val (streamsBody, streamsErr) = executeGet(sampleUrl.toString())
+        var liveAttempts = 0
+        val (streamsBody, streamsErr) = NisouHttpClient.withBoundedRetry(
+            maxRetries = 1,
+            onAttempt = { liveAttempts = it }
+        ) {
+            executeGet(sampleUrl.toString())
+        }
         if (streamsErr != null) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
+                httpReachable = true,
                 authValid = true,
                 usesPlainHttp = usesHttp,
                 expiryEpochMs = expEpoch,
-                error = streamsErr
+                error = streamsErr,
+                failedStage = "Live",
+                attemptsUsed = (authAttempts + liveAttempts).coerceAtLeast(1),
+                httpStatusCode = streamsErr.httpStatusCode
             )
         }
         val sampleCount = parseSampleCount(streamsBody, maxSample = 3)
         if (sampleCount == 0) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
+                httpReachable = true,
                 authValid = true,
                 usesPlainHttp = usesHttp,
                 expiryEpochMs = expEpoch,
-                error = IptvError.EmptyResponse("Account authenticated, but server returned 0 live streams.")
+                error = IptvError.EmptyResponse("Account authenticated, but server returned 0 live streams."),
+                failedStage = "Live",
+                attemptsUsed = (authAttempts + liveAttempts).coerceAtLeast(1)
             )
         }
 
         val protoNote = if (usesHttp) " (Unencrypted HTTP)" else " (HTTPS)"
         VerificationStepResult(
             serverReachable = true,
+            httpReachable = true,
             authValid = true,
             sampleStreamsVerified = sampleCount,
             usesPlainHttp = usesHttp,
             expiryEpochMs = expEpoch,
-            summaryMessage = "Verified Xtream server, credentials & $sampleCount sample live streams$protoNote."
+            summaryMessage = "Verified Xtream server, credentials & $sampleCount sample live streams$protoNote.",
+            attemptsUsed = (authAttempts + liveAttempts).coerceAtLeast(1),
+            httpStatusCode = 200
         )
     }
 
@@ -166,7 +207,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_series", MediaType.SERIES, "SERIES")
     }
 
-    private fun fetchXtreamList(
+    private suspend fun fetchXtreamList(
         subscriptionId: Long,
         rawServerUrl: String,
         rawUsername: String,
@@ -188,12 +229,18 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             ?.build()?.toString()
             ?: return emptyList<MediaItemUi>() to IptvError.InvalidUrl("Invalid Xtream endpoint")
 
-        val (body, err) = executeGet(url)
+        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+            executeGet(url)
+        }
         if (err != null) return emptyList<MediaItemUi>() to err
         if (body.isNullOrBlank()) return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
 
         val arr = runCatching { JSONArray(body) }.getOrNull()
-            ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
+            ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse(
+                if (body.contains("<html", ignoreCase = true)) {
+                    "Server returned an HTML page instead of $categoryPrefix JSON."
+                } else null
+            )
 
         val cap = minOf(arr.length(), 8000)
         val items = ArrayList<MediaItemUi>(cap)
@@ -259,7 +306,9 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             ?.build()?.toString()
             ?: return@withContext null to IptvError.InvalidUrl("Invalid Xtream series info endpoint")
 
-        val (body, err) = executeGet(url)
+        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+            executeGet(url)
+        }
         if (err != null) return@withContext null to err
         if (body.isNullOrBlank()) return@withContext null to IptvError.EmptyResponse()
 
@@ -291,11 +340,23 @@ class XtreamClient(private val httpClient: OkHttpClient) {
 
     private fun executeGet(url: String): Pair<String?, IptvError?> {
         return try {
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Connection", "close")
+                .get()
+                .build()
             httpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    return null to IptvErrorMapper.fromHttpCode(resp.code)
+                    val snippet = NisouHttpClient.extractErrorSnippet(resp)
+                    val retryAfter = NisouHttpClient.parseRetryAfterSeconds(resp)
+                    com.example.core.security.RedactedLogger.logHttpEvent("XTREAM", url, resp.code, snippet)
+                    return null to IptvErrorMapper.fromHttpCode(
+                        code = resp.code,
+                        serverSnippet = snippet,
+                        retryAfterSec = retryAfter
+                    )
                 }
+                com.example.core.security.RedactedLogger.logHttpEvent("XTREAM", url, resp.code)
                 val text = resp.body?.string()
                 if (text.isNullOrBlank()) null to IptvError.EmptyResponse()
                 else text to null

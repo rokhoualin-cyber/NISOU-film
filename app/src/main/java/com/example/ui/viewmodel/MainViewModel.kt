@@ -321,8 +321,10 @@ class MainViewModel(
             res.dnsResult?.let { prim ->
                 _dnsDiagnosticsBySub.value = _dnsDiagnosticsBySub.value + (id to (prim to res.alternateDnsResult))
             }
-            if (res.error == null) {
-                // Step 4: Automatically load ALL available Live channels, Movies, and Series
+            if (res.error == null && res.sampleStreamsVerified > 0) {
+                // Polite cooldown so max_connections=1 IPTV panels release the probe socket before full sync
+                kotlinx.coroutines.delay(400L)
+                // Step 4: Load Live first, then Movies & Series inside syncAllCatalog
                 _isSyncing.value = true
                 val syncResult = container.subscriptionRepository.syncAllCatalog(id, settings.value)
                 _isSyncing.value = false
@@ -332,17 +334,21 @@ class MainViewModel(
                         syncedMovieCount = 0,
                         syncedSeriesCount = 0,
                         error = syncResult.error,
+                        failedStage = "Sync",
                         summaryMessage = syncResult.error.title
                     )
                     _lastVerification.value = failed
                     _isVerifying.value = false
                     _statusBanner.value = "${syncResult.error.title} ${syncResult.error.suggestion}"
                 } else {
+                    val partialNote = syncResult.error?.let {
+                        " (Partial sync: ${it.code} — ${it.title})"
+                    }.orEmpty()
                     val completed = res.copy(
                         syncedLiveCount = syncResult.liveCount,
                         syncedMovieCount = syncResult.movieCount,
                         syncedSeriesCount = syncResult.seriesCount,
-                        summaryMessage = "${res.summaryMessage} Loaded ${syncResult.liveCount} live, ${syncResult.movieCount} movies, ${syncResult.seriesCount} series."
+                        summaryMessage = "${res.summaryMessage} Loaded ${syncResult.liveCount} live, ${syncResult.movieCount} movies, ${syncResult.seriesCount} series.$partialNote"
                     )
                     _lastVerification.value = completed
                     _isVerifying.value = false
@@ -351,7 +357,12 @@ class MainViewModel(
             } else {
                 _lastVerification.value = res
                 _isVerifying.value = false
-                _statusBanner.value = "${res.error.title} ${res.error.suggestion}"
+                val err = res.error
+                _statusBanner.value = if (err != null) {
+                    "${err.code}: ${err.title} ${err.suggestion}"
+                } else {
+                    "Live stream verification did not return playable channels."
+                }
             }
         }
     }

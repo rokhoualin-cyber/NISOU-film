@@ -47,6 +47,7 @@ fun interface DnsLookupBackend {
  */
 object NisouHttpClient {
     const val DEFAULT_USER_AGENT = "NISOU4K/1.0 (Android; SmartEntertainment)"
+    const val PLAYER_FALLBACK_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
 
     private val dnsCache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
     private const val DNS_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -63,23 +64,34 @@ object NisouHttpClient {
     fun create(
         timeoutSeconds: Int = 12,
         customDnsHost: String = "",
-        dnsBackendOverride: DnsLookupBackend? = null
+        dnsBackendOverride: DnsLookupBackend? = null,
+        readTimeoutSeconds: Int? = null,
+        userAgentOverride: String? = null,
+        forceHttp11: Boolean = false,
+        disableGzip: Boolean = false
     ): OkHttpClient {
-        val safeTimeout = timeoutSeconds.coerceIn(5, 45).toLong()
+        val safeConnect = timeoutSeconds.coerceIn(5, 45).toLong()
+        val safeRead = (readTimeoutSeconds ?: timeoutSeconds).coerceIn(5, 90).toLong()
+        val ua = userAgentOverride?.takeIf { it.isNotBlank() } ?: DEFAULT_USER_AGENT
         val builder = OkHttpClient.Builder()
-            .connectTimeout(safeTimeout, TimeUnit.SECONDS)
-            .readTimeout(safeTimeout, TimeUnit.SECONDS)
-            .writeTimeout(safeTimeout, TimeUnit.SECONDS)
+            .connectTimeout(safeConnect, TimeUnit.SECONDS)
+            .readTimeout(safeRead, TimeUnit.SECONDS)
+            .writeTimeout(safeConnect, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
-                    .header("User-Agent", DEFAULT_USER_AGENT)
+                val reqBuilder = chain.request().newBuilder()
+                    .header("User-Agent", ua)
                     .header("Accept", "*/*")
-                    .build()
-                chain.proceed(req)
+                if (disableGzip) {
+                    reqBuilder.header("Accept-Encoding", "identity")
+                }
+                chain.proceed(reqBuilder.build())
             }
+        if (forceHttp11) {
+            builder.protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+        }
 
         val dnsConfig = customDnsHost.trim()
         when {
@@ -97,6 +109,34 @@ object NisouHttpClient {
             }
         }
         return builder.build()
+    }
+
+    /**
+     * Reads a small redacted plain-text snippet from a non-2xx HTTP response so the user sees
+     * the real provider reason (never leaking credentials or huge HTML documents).
+     */
+    fun extractErrorSnippet(response: okhttp3.Response): String? {
+        return runCatching {
+            val raw = response.peekBody(1024L).string()
+            if (raw.isBlank()) return@runCatching response.message.takeIf { it.isNotBlank() }
+            val stripped = raw
+                .replace(Regex("(?is)<script.*?>.*?</script>"), " ")
+                .replace(Regex("(?is)<style.*?>.*?</style>"), " ")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val safe = com.example.core.security.RedactedLogger.redactText(stripped)
+            when {
+                safe.isNotBlank() -> safe.take(160)
+                response.message.isNotBlank() -> response.message
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    fun parseRetryAfterSeconds(response: okhttp3.Response): Int? {
+        val raw = response.header("Retry-After")?.trim() ?: return null
+        return raw.toIntOrNull()?.coerceIn(1, 5)
     }
 
     /**
@@ -177,72 +217,88 @@ object NisouHttpClient {
         }
 
         val safeTimeoutSec = timeoutSeconds.coerceIn(2, 20).toLong()
-        return try {
-            val future = dnsExecutor.submit(Callable { resolver.lookup(hostname) })
-            val addresses = future.get(safeTimeoutSec, TimeUnit.SECONDS)
-            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-            val ipv4 = addresses.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }.distinct()
-            val ipv6 = addresses.filterIsInstance<Inet6Address>().mapNotNull { it.hostAddress }.distinct()
-            if (ipv4.isEmpty() && ipv6.isEmpty()) {
+        var lastResult: DnsDiagnosticResult? = null
+        val maxAttempts = 2
+        for (attempt in 1..maxAttempts) {
+            val result = try {
+                val future = dnsExecutor.submit(Callable { resolver.lookup(hostname) })
+                val addresses = future.get(safeTimeoutSec, TimeUnit.SECONDS)
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                val ipv4 = addresses.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }.distinct()
+                val ipv6 = addresses.filterIsInstance<Inet6Address>().mapNotNull { it.hostAddress }.distinct()
+                if (ipv4.isEmpty() && ipv6.isEmpty()) {
+                    DnsDiagnosticResult(
+                        hostname = hostname,
+                        status = DnsCheckStatus.UNRESOLVED,
+                        resolverLabel = label,
+                        latencyMs = elapsed,
+                        detail = "No IPv4 or IPv6 addresses returned for \"$hostname\"."
+                    )
+                } else {
+                    val stack = buildList {
+                        if (ipv4.isNotEmpty()) add("IPv4: ${ipv4.size}")
+                        if (ipv6.isNotEmpty()) add("IPv6: ${ipv6.size}")
+                    }.joinToString(" · ")
+                    DnsDiagnosticResult(
+                        hostname = hostname,
+                        status = DnsCheckStatus.RESOLVED,
+                        resolverLabel = label,
+                        ipv4Addresses = ipv4,
+                        ipv6Addresses = ipv6,
+                        latencyMs = elapsed,
+                        detail = "Resolved \"$hostname\" ($stack) in ${elapsed}ms."
+                    )
+                }
+            } catch (_: TimeoutException) {
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
                 DnsDiagnosticResult(
-                    hostname = hostname,
-                    status = DnsCheckStatus.UNRESOLVED,
-                    resolverLabel = label,
-                    latencyMs = elapsed,
-                    detail = "No IPv4 or IPv6 addresses returned for \"$hostname\"."
-                )
-            } else {
-                val stack = buildList {
-                    if (ipv4.isNotEmpty()) add("IPv4: ${ipv4.size}")
-                    if (ipv6.isNotEmpty()) add("IPv6: ${ipv6.size}")
-                }.joinToString(" · ")
-                DnsDiagnosticResult(
-                    hostname = hostname,
-                    status = DnsCheckStatus.RESOLVED,
-                    resolverLabel = label,
-                    ipv4Addresses = ipv4,
-                    ipv6Addresses = ipv6,
-                    latencyMs = elapsed,
-                    detail = "Resolved \"$hostname\" ($stack) in ${elapsed}ms."
-                )
-            }
-        } catch (_: TimeoutException) {
-            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-            DnsDiagnosticResult(
-                hostname = hostname,
-                status = DnsCheckStatus.TIMEOUT,
-                resolverLabel = label,
-                latencyMs = elapsed,
-                detail = "DNS lookup timed out for \"$hostname\" after ${safeTimeoutSec}s."
-            )
-        } catch (t: Throwable) {
-            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-            val root = t.cause ?: t
-            when (root) {
-                is SocketTimeoutException -> DnsDiagnosticResult(
                     hostname = hostname,
                     status = DnsCheckStatus.TIMEOUT,
                     resolverLabel = label,
                     latencyMs = elapsed,
-                    detail = "DNS lookup timed out for \"$hostname\"."
+                    detail = "DNS lookup timed out for \"$hostname\" after ${safeTimeoutSec}s."
                 )
-                is UnknownHostException -> DnsDiagnosticResult(
-                    hostname = hostname,
-                    status = DnsCheckStatus.UNRESOLVED,
-                    resolverLabel = label,
-                    latencyMs = elapsed,
-                    detail = root.message?.takeIf { it.isNotBlank() }
-                        ?: "Unable to resolve host \"$hostname\": No address associated with hostname."
-                )
-                else -> DnsDiagnosticResult(
-                    hostname = hostname,
-                    status = DnsCheckStatus.UNRESOLVED,
-                    resolverLabel = label,
-                    latencyMs = elapsed,
-                    detail = root.message ?: "DNS error for \"$hostname\"."
-                )
+            } catch (t: Throwable) {
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                val root = t.cause ?: t
+                when (root) {
+                    is SocketTimeoutException -> DnsDiagnosticResult(
+                        hostname = hostname,
+                        status = DnsCheckStatus.TIMEOUT,
+                        resolverLabel = label,
+                        latencyMs = elapsed,
+                        detail = "DNS lookup timed out for \"$hostname\"."
+                    )
+                    is UnknownHostException -> DnsDiagnosticResult(
+                        hostname = hostname,
+                        status = DnsCheckStatus.UNRESOLVED,
+                        resolverLabel = label,
+                        latencyMs = elapsed,
+                        detail = root.message?.takeIf { it.isNotBlank() }
+                            ?: "Unable to resolve host \"$hostname\": No address associated with hostname."
+                    )
+                    else -> DnsDiagnosticResult(
+                        hostname = hostname,
+                        status = DnsCheckStatus.UNRESOLVED,
+                        resolverLabel = label,
+                        latencyMs = elapsed,
+                        detail = root.message ?: "DNS error for \"$hostname\"."
+                    )
+                }
             }
+            lastResult = result
+            // Only retry once on transient DNS timeout; never retry UNRESOLVED/NXDOMAIN repeatedly.
+            if (result.status != DnsCheckStatus.TIMEOUT || attempt == maxAttempts) {
+                return result
+            }
+            runCatching { Thread.sleep(250L) }
         }
+        return lastResult ?: DnsDiagnosticResult(
+            hostname = hostname,
+            status = DnsCheckStatus.UNRESOLVED,
+            resolverLabel = label,
+            detail = "DNS lookup failed for \"$hostname\"."
+        )
     }
 
     /**
@@ -401,7 +457,7 @@ object NisouHttpClient {
         if (!s.contains("://")) {
             s = "http://$s"
         }
-        return s.trimEnd('/')
+        return if ('?' in s) s else s.trimEnd('/')
     }
 
     fun validateUrl(raw: String): Result<String> {
@@ -477,21 +533,21 @@ object NisouHttpClient {
      */
     suspend fun <T> withBoundedRetry(
         maxRetries: Int = 2,
-        initialDelayMs: Long = 600L,
+        initialDelayMs: Long = 700L,
+        onAttempt: ((Int) -> Unit)? = null,
         block: suspend () -> Pair<T?, IptvError?>
     ): Pair<T?, IptvError?> {
         var attempt = 0
-        var delayMs = initialDelayMs
         var lastError: IptvError? = null
         while (attempt <= maxRetries) {
+            onAttempt?.invoke(attempt + 1)
             val (result, error) = block()
             if (error == null) return result to null
             lastError = error
             if (!IptvErrorMapper.shouldRetry(error) || attempt == maxRetries) {
                 return null to error
             }
-            delay(delayMs)
-            delayMs *= 2
+            delay(IptvErrorMapper.retryDelayMs(error, attempt, initialDelayMs))
             attempt++
         }
         return null to (lastError ?: IptvError.Unknown("Request failed after retries"))

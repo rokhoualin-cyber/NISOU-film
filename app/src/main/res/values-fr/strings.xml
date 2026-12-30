@@ -102,9 +102,14 @@
     <string name="sub_status_timeout">Délai dépassé</string>
     <string name="sub_status_testing">Test…</string>
     <string name="sub_status_idle">Non testé</string>
-    <string name="action_test_dns">Retester DNS</string>
+    <string name="action_test_dns">Test DNS</string>
     <string name="action_reconnect">Reconnecter</string>
     <string name="dns_resolved">DNS résolu</string>
+    <string name="sub_status_rate_limited">Limité (512)</string>
+    <string name="sub_status_gateway_error">Serveur occupé</string>
+    <string name="dns_ok_not_connected">DNS résolu, mais connexion échouée — abonnement NON connecté.</string>
+    <string name="dns_ok_conn_failed_badge">Connexion échouée</string>
+    <string name="sub_status_auth_error">Erreur Auth</string>
     <string name="dns_unresolved">DNS non résolu</string>
     <string name="dns_timeout">Délai DNS dépassé</string>
     <string name="dns_revert_system">DNS système</string>
