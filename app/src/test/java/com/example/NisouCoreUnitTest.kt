@@ -481,21 +481,21 @@ class NisouCoreUnitTest {
     }
 
     @Test
-    fun errorMapper_handlesHttp456And458WithFallbackNoSpamRetry() {
+    fun errorMapper_stopsFallbackAndRetryForHttp456And458PanelRejections() {
         val e456 = IptvErrorMapper.fromHttpCode(456, serverSnippet = "Max connections reached")
         assertTrue(e456 is IptvError.StreamRejected456)
         assertEquals("HTTP_456", e456.code)
         assertEquals(456, e456.httpStatusCode)
         assertTrue(e456.title.contains("Max connections reached"))
         assertFalse(IptvErrorMapper.shouldRetry(e456))
-        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e456))
+        assertFalse(IptvErrorMapper.shouldTryPlayerFallback(e456))
         assertTrue(IptvErrorMapper.isWarningCode(e456.code))
 
         val e458 = IptvErrorMapper.fromHttpCode(458)
         assertTrue(e458 is IptvError.StreamRejected456)
         assertEquals("HTTP_458", e458.code)
         assertFalse(IptvErrorMapper.shouldRetry(e458))
-        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e458))
+        assertFalse(IptvErrorMapper.shouldTryPlayerFallback(e458))
     }
 
     @Test
