@@ -332,19 +332,20 @@ class NisouCoreUnitTest {
         )
 
         assertNotNull(url)
-        val rawPath = java.net.URI(url!!).rawPath
+        val streamUrl = requireNotNull(url)
+        val rawPath = java.net.URI(streamUrl).rawPath
         assertTrue(rawPath.contains("%2F"))
         assertTrue(rawPath.contains("%3F"))
         assertTrue(rawPath.contains("%23"))
         assertTrue(rawPath.contains("%25"))
         assertEquals(4, rawPath.split('/').count { it.isNotEmpty() })
 
-        val extracted = NisouHttpClient.extractXtreamAccountFromStreamUrl(url)
+        val extracted = NisouHttpClient.extractXtreamAccountFromStreamUrl(streamUrl)
         assertNotNull(extracted)
         assertEquals(username, extracted!!.username)
         assertEquals(password, extracted.password)
 
-        val redacted = RedactedLogger.redactUrl(url)
+        val redacted = RedactedLogger.redactUrl(streamUrl)
         assertTrue(redacted.contains("/live/***/***/55.m3u8"))
         assertFalse(redacted.contains("alice"))
         assertFalse(redacted.contains("p%2F"))
