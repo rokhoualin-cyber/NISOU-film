@@ -26,7 +26,7 @@ object RedactedLogger {
                 // Some Xtream panels expose streams as /username/password/id.ext
                 // without the /live, /movie, or /series prefix.
                 .replace(
-                    Regex("(?i)^/[^/]+/[^/]+/(?=[0-9]+(?:\.[a-z0-9]+)?$)")
+                    Regex("(?i)^/[^/]+/[^/]+/(?=[0-9]+(?:\\.[a-z0-9]+)?$)")
                 ) { "/***/***/" }
             val query = uri.rawQuery
             if (query.isNullOrBlank()) {
