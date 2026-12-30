@@ -85,6 +85,19 @@ class NisouCoreUnitTest {
         assertFalse(safe.contains("secret123"))
         assertFalse(safe.contains("alice"))
         assertTrue(safe.contains("password=***"))
+
+        val xtreamStream = RedactedLogger.redactUrl(
+            "http://panel.test:8080/live/alice/secret123/98765.ts"
+        )
+        assertTrue(xtreamStream.contains("/live/***/***/98765.ts"))
+        assertFalse(xtreamStream.contains("alice"))
+        assertFalse(xtreamStream.contains("secret123"))
+
+        val vodStream = RedactedLogger.redactText(
+            "Rejected: https://panel.test:8443/movie/bob/pw456/123.mp4"
+        )
+        assertFalse(vodStream.contains("bob"))
+        assertFalse(vodStream.contains("pw456"))
         assertEquals("panel.test:8443", RedactedLogger.extractHostOnly(raw))
     }
 
