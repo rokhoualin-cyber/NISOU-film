@@ -613,6 +613,21 @@ class NisouCoreUnitTest {
     }
 
     @Test
+    fun m3uParser_doesNotLeakHeadersFromIncompleteEntry() {
+        val sample = """
+            #EXTM3U
+            #EXTINF:-1 group-title=\"Old\",Incomplete
+            #EXTVLCOPT:http-user-agent=OldPlayer/1.0
+            #EXTINF:-1 group-title=\"News\",Current Channel
+            http://panel.test:8080/live/u/p/2.m3u8
+        """.trimIndent()
+
+        val items = M3uParser.parse(StringReader(sample), subscriptionId = 6L)
+        assertEquals(1, items.size)
+        assertTrue(items.single().httpHeaders.isEmpty())
+    }
+
+    @Test
     fun redactHeadersSummary_keepsSafeHeadersAndDropsSecrets() {
         val headers = mapOf(
             "Server" to listOf("nginx/1.24"),
