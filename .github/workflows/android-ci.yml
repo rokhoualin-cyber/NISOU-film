@@ -7,6 +7,12 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+# Keep only the newest main-branch validation queued/running. This prevents
+# obsolete commits from building up behind the latest fix.
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
     name: Unit Tests & Debug APK
