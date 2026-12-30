@@ -16,7 +16,12 @@ object RedactedLogger {
             val scheme = uri.scheme ?: "https"
             val host = uri.host ?: "server"
             val port = if (uri.port > 0) ":${uri.port}" else ""
-            val path = uri.path.orEmpty()
+            // Xtream stream URLs put account credentials in path segments rather than
+            // query parameters: /live|movie|series/username/password/streamId.
+            // Mask those segments too, otherwise player HTTP diagnostics leak credentials.
+            val path = uri.path.orEmpty().replace(
+                Regex("(?i)(/(?:live|movie|series|timeshift)/)[^/]+/[^/]+(?=/|$)")
+            ) { match -> match.groupValues[1] + "***/***" }
             val query = uri.rawQuery
             if (query.isNullOrBlank()) {
                 "$scheme://$host$port$path"
