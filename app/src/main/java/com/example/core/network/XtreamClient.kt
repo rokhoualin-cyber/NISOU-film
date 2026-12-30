@@ -137,7 +137,10 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             maxRetries = 1,
             onAttempt = { liveAttempts = it }
         ) {
-            executeGet(sampleUrl.toString())
+            // Read only the first 3 JSON objects from the provider response. Many Xtream
+            // panels ignore pagination and return thousands of channels; stopping the reader
+            // here prevents downloading/parsing the entire catalog during a quick connection test.
+            executeGet(sampleUrl.toString(), maxJsonArrayItems = 3)
         }
         if (streamsErr != null) {
             return@withContext VerificationStepResult(
@@ -338,7 +341,10 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         return count
     }
 
-    private fun executeGet(url: String): Pair<String?, IptvError?> {
+    private fun executeGet(
+        url: String,
+        maxJsonArrayItems: Int? = null
+    ): Pair<String?, IptvError?> {
         return try {
             val request = Request.Builder()
                 .url(url)
@@ -357,8 +363,24 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                     )
                 }
                 com.example.core.security.RedactedLogger.logHttpEvent("XTREAM", url, resp.code)
-                val text = resp.body?.string()
-                if (text.isNullOrBlank()) null to IptvError.EmptyResponse()
+                val body = resp.body ?: return null to IptvError.EmptyResponse()
+                val text = if (maxJsonArrayItems != null) {
+                    // Moshi's streaming reader stops after the requested number of objects.
+                    // This is important because some Xtream panels ignore limit parameters and
+                    // otherwise send their entire 8k+ live-channel catalog for a 3-item probe.
+                    val reader = com.squareup.moshi.JsonReader.of(body.source())
+                    reader.isLenient = true
+                    val sample = JSONArray()
+                    reader.beginArray()
+                    while (reader.hasNext() && sample.length() < maxJsonArrayItems.coerceIn(1, 3)) {
+                        sample.put(reader.readJsonValue())
+                    }
+                    reader.close()
+                    sample.toString()
+                } else {
+                    body.string()
+                }
+                if (text.isBlank()) null to IptvError.EmptyResponse()
                 else text to null
             }
         } catch (t: Throwable) {
