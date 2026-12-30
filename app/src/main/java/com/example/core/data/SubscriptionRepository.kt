@@ -350,8 +350,10 @@ class SubscriptionRepository(
             forceHttp11 = true,
             disableGzip = true
         )
-        val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
         try {
+        // Acquire the database inside the protected scope so client pools are also
+        // released if opening the subscription database fails.
+        val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
         var fatalError: IptvError? = null
         var partialError: IptvError? = null
 
