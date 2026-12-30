@@ -115,7 +115,9 @@ object IptvErrorMapper {
         is IptvError.ConnectionReset,
         is IptvError.Forbidden,
         is IptvError.NotAcceptable,
-        is IptvError.StreamRejected456,
+        // HTTP 456/458 are explicit panel rejections; changing UA/transport only
+        // creates extra requests and can worsen provider connection/WAF limits.
+        is IptvError.StreamRejected456 -> false
         is IptvError.ProviderBlockedOrRateLimited512,
         is IptvError.BadGateway502,
         is IptvError.ServiceUnavailable503,
