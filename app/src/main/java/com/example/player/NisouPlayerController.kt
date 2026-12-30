@@ -162,6 +162,16 @@ class NisouPlayerController(
         activeClients.removeAll { it !== primaryClient }
     }
 
+    /**
+     * Stops the failed attempt's in-flight requests and releases every stream socket.
+     * The primary client remains reusable; one-shot alternate-UA clients are fully closed.
+     */
+    private fun evictAllSockets() {
+        runCatching { primaryClient.dispatcher.cancelAll() }
+        runCatching { primaryClient.connectionPool.evictAll() }
+        releaseTransientClients()
+    }
+
     private val initialUa = settings.playerUserAgentPreset.userAgent
         .ifBlank { NisouHttpClient.PLAYER_FALLBACK_USER_AGENT }
 
