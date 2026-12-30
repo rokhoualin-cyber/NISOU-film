@@ -147,21 +147,18 @@ class NisouPlayerController(
         return client
     }
 
-    private fun evictAllSockets() {
-        activeClients.forEach { client ->
-            runCatching {
-                client.dispatcher.cancelAll()
-                client.connectionPool.evictAll()
-            }
-        }
+    private fun closeStreamClient(client: OkHttpClient) {
+        runCatching { client.dispatcher.cancelAll() }
+        runCatching { client.connectionPool.evictAll() }
+        runCatching { client.dispatcher.executorService.shutdown() }
     }
 
     /**
-     * Channel changes can create alternate-UA clients. Keep only the primary client after
-     * stopping playback so old connection pools cannot accumulate or hold panel slots.
+     * Channel changes can create alternate-UA clients. Fully close those one-shot clients,
+     * including their dispatcher executors, while retaining the reusable primary client.
      */
     private fun releaseTransientClients() {
-        evictAllSockets()
+        activeClients.filter { it !== primaryClient }.forEach { closeStreamClient(it) }
         activeClients.removeAll { it !== primaryClient }
     }
 
@@ -843,8 +840,8 @@ class NisouPlayerController(
         runCatching { exoPlayer.removeListener(listener) }
         runCatching { exoPlayer.stop() }
         runCatching { exoPlayer.release() }
-        // Immediately close pooled HTTP sockets so max_connections=1 IPTV panels release the slot.
-        evictAllSockets()
+        // Close sockets and dispatcher executors for every client at session end.
+        activeClients.toList().forEach { closeStreamClient(it) }
         activeClients.clear()
     }
 }
