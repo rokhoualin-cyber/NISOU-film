@@ -11,7 +11,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.model.AppLanguage
 import com.example.core.model.BackdropStyle
 import com.example.core.model.DnsMode
+import com.example.core.model.PlayerUserAgentPreset
 import com.example.core.model.QualityPreference
+import com.example.core.model.StreamFormatPreference
 import com.example.core.model.UserSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -31,6 +33,9 @@ class SettingsStore(private val context: Context) {
         val PREFER_ARABIC = booleanPreferencesKey("prefer_arabic_audio")
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect_player")
         val HARDWARE_DECODE = booleanPreferencesKey("hardware_decoding")
+        val STREAM_FORMAT = stringPreferencesKey("stream_format_pref")
+        val PLAYER_UA = stringPreferencesKey("player_ua_preset")
+        val AUTO_UPDATE = booleanPreferencesKey("auto_update_enabled")
     }
 
     val settingsFlow: Flow<UserSettings> = context.nisouDataStore.data.map { prefs ->
@@ -57,7 +62,10 @@ class SettingsStore(private val context: Context) {
             subtitleSizeSp = (prefs[Keys.SUBTITLE_SIZE] ?: 18).coerceIn(12, 30),
             preferArabicAudio = prefs[Keys.PREFER_ARABIC] ?: true,
             autoReconnectPlayer = prefs[Keys.AUTO_RECONNECT] ?: true,
-            hardwareDecoding = prefs[Keys.HARDWARE_DECODE] ?: true
+            hardwareDecoding = prefs[Keys.HARDWARE_DECODE] ?: true,
+            streamFormatPreference = StreamFormatPreference.fromName(prefs[Keys.STREAM_FORMAT]),
+            playerUserAgentPreset = PlayerUserAgentPreset.fromName(prefs[Keys.PLAYER_UA]),
+            autoUpdateEnabled = prefs[Keys.AUTO_UPDATE] ?: true
         )
     }
 
@@ -96,6 +104,22 @@ class SettingsStore(private val context: Context) {
             it[Keys.PREFER_ARABIC] = preferArabicAudio
             it[Keys.AUTO_RECONNECT] = autoReconnect
             it[Keys.HARDWARE_DECODE] = hardwareDecoding
+        }
+    }
+
+    suspend fun updatePlaybackCompat(
+        streamFormat: StreamFormatPreference,
+        userAgentPreset: PlayerUserAgentPreset
+    ) {
+        context.nisouDataStore.edit {
+            it[Keys.STREAM_FORMAT] = streamFormat.name
+            it[Keys.PLAYER_UA] = userAgentPreset.name
+        }
+    }
+
+    suspend fun updateAutoUpdateEnabled(enabled: Boolean) {
+        context.nisouDataStore.edit {
+            it[Keys.AUTO_UPDATE] = enabled
         }
     }
 }

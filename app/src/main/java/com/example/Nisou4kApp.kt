@@ -30,6 +30,8 @@ class AppContainer(application: Application) {
     )
 
     val mediaRepository = MediaRepository(dbManager)
+
+    val updateCoordinator = com.example.core.update.UpdateCoordinator(application)
 }
 
 class Nisou4kApp : Application(), ImageLoaderFactory {

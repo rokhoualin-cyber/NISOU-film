@@ -318,17 +318,8 @@ fun GoldenOrbitRightRail(
                         .padding(top = 14.dp, bottom = 12.dp, start = 4.dp, end = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Brand emblem at top
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(OrbitGlassInner)
-                            .border(1.dp, GoldOrbitDeep.copy(alpha = 0.45f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        NisouLogoMark(34.dp)
-                    }
+                    // Standalone transparent brand emblem (no circle, box, or border)
+                    NisouLogoMark(42.dp)
 
                     Spacer(Modifier.height(10.dp))
 

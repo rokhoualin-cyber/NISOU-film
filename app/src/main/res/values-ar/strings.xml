@@ -68,6 +68,13 @@
     <string name="player_brightness">السطوع</string>
     <string name="player_fullscreen">ملء الشاشة</string>
     <string name="player_retry_stream">إعادة تشغيل البث</string>
+    <string name="player_error_456_hint">رفض خادم IPTV هذا البث (HTTP 456/458). يحدث هذا عادةً عند بلوغ الحد الأقصى للاتصالات المتزامنة، أو وجود جلسة نشطة/حظر VPN أو IP، أو عدم توافق صيغة البث. تمت تجربة محركي OkHttp وNative HTTP مع أوضاع VLC / Smarters / TiviMate / FFmpeg وHLS / TS / Direct تلقائياً.</string>
+    <string name="player_error_max_conn">حسابك وصل للحد الأقصى للاتصالات المتزامنة! أغلق البث من أي جهاز آخر وانتظر دقيقة إلى دقيقتين ثم أعد المحاولة.</string>
+    <string name="player_error_account_blocked">أبلغت لوحة المزوّد مباشرة بوجود مشكلة في حالة حسابك.</string>
+    <string name="player_diag_title">تشخيص الخادم والبث</string>
+    <string name="player_diag_checking">جاري فحص حالة الحساب من واجهة المزوّد…</string>
+    <string name="player_format_label">صيغة البث</string>
+    <string name="player_ua_label">معرّف المشغّل (User-Agent)</string>
 
     <!-- Settings -->
     <string name="set_language">اللغة</string>
@@ -115,7 +122,7 @@
     <string name="dns_revert_system">الرجوع إلى DNS النظام</string>
     <string name="sub_delete_confirm_title">حذف الاشتراك؟</string>
     <string name="sub_delete_confirm_desc">سيتم حذف هذا الاشتراك وقاعدة بياناته المعزولة ومفضلاته وسجله من الجهاز.</string>
-    <string name="sub_qr_hint">اختر صورة QR أو الصق نص استيراد NISOU4K أو رابط M3U أو Xtream.</string>
+    <string name="sub_qr_hint">امسح رمز QR بالكاميرا، أو اختر صورة QR، أو الصق رابط NISOU4K أو M3U أو Xtream أو Stalker.</string>
 
     <!-- Smart Hub & Help -->
     <string name="smart_hub_subtitle">ذكاء محلي يعتمد على سجل مشاهدتك وتصفية اللغات والأوامر الصوتية — دون أي API مدفوع.</string>
@@ -140,6 +147,11 @@
     <string name="qr_not_detected">لم يتم العثور على رمز QR في الصورة.</string>
     <string name="qr_invalid_payload">البيانات غير صالحة (NISOU4K / Xtream / M3U / Stalker).</string>
     <string name="qr_clipboard_empty">الحافظة فارغة.</string>
+    <string name="qr_scan_camera">مسح بالكاميرا</string>
+    <string name="qr_scan_aim_hint">وجّه الكاميرا نحو رمز QR لاشتراك NISOU4K أو Xtream أو M3U أو Stalker.</string>
+    <string name="qr_camera_permission_denied">تم رفض إذن الكاميرا. يمكنك اختيار صورة QR أو لصق الرابط.</string>
+    <string name="qr_camera_unavailable">ماسح الكاميرا غير متاح على هذا الجهاز. استخدم اختيار صورة أو اللصق.</string>
+    <string name="qr_toggle_flash">تشغيل/إيقاف الفلاش</string>
     <string name="filter_all">الكل</string>
     <string name="filter_favorites">المفضلة</string>
     <string name="movies_popular_row">أبرز الأفلام</string>
@@ -150,4 +162,19 @@
     <string name="series_loading_episodes">جاري تحميل المواسم والحلقات…</string>
     <string name="series_no_episodes">لم يُرجع الخادم حلقات لهذا المسلسل.</string>
     <string name="home_discover_title">اكتشف العوالم والتصنيفات</string>
+
+    <!-- Smart Online Auto Update -->
+    <string name="update_auto_toggle">التحديث التلقائي الذكي في الخلفية</string>
+    <string name="update_installer_honesty_note">يطلب نظام Android العادي موافقتك عبر المثبّت الرسمي قبل تثبيت أي تحديث. يتم التحقق من SHA-256 ومطابقة شهادة التوقيع قبل الفتح.</string>
+    <string name="update_banner_available">تحديث متوفر: v%1$s</string>
+    <string name="update_banner_downloading">جاري تنزيل التحديث (%1$d%%)</string>
+    <string name="update_banner_verifying">جاري التحقق من SHA-256 والتوقيع الرقمي…</string>
+    <string name="update_banner_ready">التحديث v%1$s جاهز للتثبيت</string>
+    <string name="update_banner_permission">اسمح بتثبيت التحديثات من NISOU4K</string>
+    <string name="update_banner_failed">فشل التحديث — تم الاحتفاظ بالنسخة الحالية</string>
+    <string name="update_action_install">تثبيت التحديث</string>
+    <string name="update_action_allow_install">السماح بالتثبيت</string>
+    <string name="update_sync_config">تحديث الإعدادات</string>
+    <string name="update_logs_title">سجل التحديثات</string>
+    <string name="update_logs_empty">لا توجد أحداث تحديث مسجّلة بعد.</string>
 </resources>

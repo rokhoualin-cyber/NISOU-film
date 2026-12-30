@@ -39,15 +39,15 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-            var showSplash by remember { mutableStateOf(true) }
+            val hasShownSplash by viewModel.hasShownSplash.collectAsStateWithLifecycle()
 
             Nisou4kTheme(
                 language = settings.language,
                 backdropStyle = settings.backdropStyle
             ) {
-                Crossfade(targetState = showSplash, label = "nisou_splash_crossfade") { splash ->
-                    if (splash) {
-                        SplashScreen(onFinished = { showSplash = false })
+                Crossfade(targetState = !hasShownSplash, label = "nisou_splash_crossfade") { showSplash ->
+                    if (showSplash) {
+                        SplashScreen(onFinished = { viewModel.markSplashFinished() })
                     } else {
                         NisouAppRoot(
                             viewModel = viewModel,
@@ -56,6 +56,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::viewModel.isInitialized) {
+            viewModel.refreshInstallPermissionState()
         }
     }
 

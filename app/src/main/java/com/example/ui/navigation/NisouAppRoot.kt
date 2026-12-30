@@ -78,6 +78,7 @@ import com.example.player.PlayerScreen
 import com.example.ui.components.NisouBrandWordmark
 import com.example.ui.components.RoyalAmbientBackdrop
 import com.example.ui.components.SeriesDetailDialog
+import com.example.ui.components.UpdateStatusBanner
 import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.HelpSupportScreen
 import com.example.ui.screens.HomeScreen
@@ -197,7 +198,9 @@ fun NisouAppRoot(
             onClose = { viewModel.closePlayer() },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
             onPersistProgress = { pos, dur -> viewModel.recordPlaybackProgress(item, pos, dur) },
-            onRequestPip = onRequestPip
+            onRequestPip = onRequestPip,
+            onDiagnoseAccount = { viewModel.diagnosePlaybackAccount(it) },
+            onResolveStreamUrl = { viewModel.resolvePlayableUrl(it) }
         )
         return
     }
@@ -264,10 +267,16 @@ fun NisouAppRoot(
                     onQualityChange = viewModel::setQuality,
                     onSaveNetwork = viewModel::saveNetworkSettings,
                     onSavePlayer = viewModel::savePlayerSettings,
+                    onSavePlaybackCompat = viewModel::savePlaybackCompat,
                     onOpenSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) },
                     onOpenFavorites = { viewModel.navigateTo(AppSection.FAVORITES) },
                     onClearCache = viewModel::clearCache,
-                    onCheckUpdates = viewModel::checkForUpdates
+                    onCheckUpdates = viewModel::checkForUpdates,
+                    onToggleAutoUpdate = viewModel::setAutoUpdateEnabled,
+                    onInstallUpdate = viewModel::installReadyUpdate,
+                    onRetryUpdate = viewModel::retryUpdateDownload,
+                    onSyncRemoteConfig = viewModel::syncRemoteConfig,
+                    onClearUpdateLogs = viewModel::clearUpdateLogs
                 )
                 AppSection.HELP -> HelpSupportScreen()
                 else -> CatalogScreen(
@@ -467,6 +476,18 @@ fun NisouAppRoot(
                 }
             }
         }
+
+        // Non-intrusive Auto-Update Banner (hidden when up to date)
+        UpdateStatusBanner(
+            state = updateState,
+            onInstall = viewModel::installReadyUpdate,
+            onRetry = viewModel::retryUpdateDownload,
+            onDismiss = viewModel::dismissUpdateBanner,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 56.dp)
+        )
 
         // Series Seasons & Episodes Modal Sheet
         selectedSeries?.let { series ->

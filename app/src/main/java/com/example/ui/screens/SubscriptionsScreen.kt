@@ -152,7 +152,7 @@ fun SubscriptionsScreen(
             ProtocolCardSpec("M3U", "URL or Local File", Icons.Rounded.PlaylistPlay, EmeraldGlow, ProtocolType.M3U),
             ProtocolCardSpec("M3U8", "HLS URL or File", Icons.Rounded.Stream, RoyalHighlight, ProtocolType.M3U8),
             ProtocolCardSpec("Stalker / MAG", "Portal + MAC Auth", Icons.Rounded.Router, SilverBright, ProtocolType.STALKER),
-            ProtocolCardSpec("QR Transfer", "Scan Image / Paste", Icons.Rounded.QrCodeScanner, GoldBright, null, isQr = true)
+            ProtocolCardSpec("QR Transfer", "Camera / Image / Paste", Icons.Rounded.QrCodeScanner, GoldBright, null, isQr = true)
         )
     }
 
@@ -668,7 +668,9 @@ private fun SubscriptionCommandCard(
                     Text(
                         text = "${sub.type.label} · ${sub.redactedHost}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = EmeraldBright
+                        color = EmeraldBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 StatusPill(label = statusText, dotColor = dotColor)

@@ -25,9 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -48,6 +53,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +83,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -86,11 +94,20 @@ import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
+import com.example.core.model.PlayerUserAgentPreset
+import com.example.core.model.StreamFormatPreference
 import com.example.core.model.UserSettings
+import com.example.core.network.XtreamAccountDiagnostics
+import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.RoyalMidnight
 import com.example.ui.theme.StatusLive
+import com.example.ui.theme.StatusWarning
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -101,7 +118,9 @@ fun PlayerScreen(
     onClose: () -> Unit,
     onToggleFavorite: (MediaItemUi) -> Unit,
     onPersistProgress: (positionMs: Long, durationMs: Long) -> Unit,
-    onRequestPip: () -> Unit
+    onRequestPip: () -> Unit,
+    onDiagnoseAccount: (suspend (MediaItemUi) -> XtreamAccountDiagnostics?)? = null,
+    onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) {
@@ -116,9 +135,17 @@ fun PlayerScreen(
         settings.qualityPreference,
         settings.connectionTimeoutSec,
         settings.dnsMode,
-        settings.effectiveDnsConfig
+        settings.effectiveDnsConfig,
+        settings.streamFormatPreference,
+        settings.playerUserAgentPreset
     ) {
-        NisouPlayerController(context, settings, onPersistProgress)
+        NisouPlayerController(
+            context = context,
+            settings = settings,
+            onProgressPersist = onPersistProgress,
+            onDiagnoseAccount = onDiagnoseAccount,
+            onResolveStreamUrl = onResolveStreamUrl
+        )
     }
 
     val playbackState by controller.playbackState.collectAsStateWithLifecycle()
@@ -130,6 +157,12 @@ fun PlayerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var activeTrackDialog by remember { mutableStateOf<String?>(null) }
+    var overrideFormat by remember(item.id, settings.streamFormatPreference) {
+        mutableStateOf(settings.streamFormatPreference)
+    }
+    var overrideUa by remember(item.id, settings.playerUserAgentPreset) {
+        mutableStateOf(settings.playerUserAgentPreset)
+    }
     var volumeFraction by remember {
         mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume)
     }
@@ -243,7 +276,10 @@ fun PlayerScreen(
                 Surface(
                     color = ObsidianSurface.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 24.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -255,57 +291,231 @@ fun PlayerScreen(
                             strokeWidth = 2.dp
                         )
                         Spacer(Modifier.width(12.dp))
+                        val modeSuffix = st.detailLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                         Text(
-                            text = "${stringResource(R.string.player_reconnecting)} (${st.attempt}/${st.maxAttempts})",
-                            color = Color.White
+                            text = "${stringResource(R.string.player_reconnecting)} (${st.attempt}/${st.maxAttempts})$modeSuffix",
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
             is PlaybackUiState.Error -> {
+                val diag = st.accountDiagnostics
+                val localizedHint = when {
+                    diag?.isAccountBlocked == true ->
+                        "${stringResource(R.string.player_error_account_blocked)} (${diag.status})"
+                    diag?.isConnectionsFull == true ->
+                        "${stringResource(R.string.player_error_max_conn)} (${diag.activeConnections}/${diag.maxConnections})"
+                    st.httpStatusCode == 456 || st.httpStatusCode == 458 ->
+                        stringResource(R.string.player_error_456_hint)
+                    st.httpStatusCode == 401 || st.httpStatusCode == 403 || st.httpStatusCode == 511 ->
+                        stringResource(R.string.sub_status_auth_error)
+                    else -> st.suggestion
+                }
                 Surface(
                     color = ObsidianSurface.copy(alpha = 0.96f),
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(24.dp)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(18.dp)
+                        .widthIn(max = 520.dp)
                         .testTag("player_error_panel")
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ErrorOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(38.dp)
                         )
-                        Spacer(Modifier.height(12.dp))
                         Text(
                             text = stringResource(R.string.player_error_title),
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.White
+                            color = Color.White,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = "${st.code}: ${st.message}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = Color.White.copy(alpha = 0.92f),
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (localizedHint.isNotBlank()) {
+                            Text(
+                                text = localizedHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        // Real Panel & Stream Diagnostics Card
+                        if (st.isDiagnosingAccount || diag != null || !st.responseHeadersSummary.isNullOrBlank() || st.triedModes.isNotEmpty()) {
+                            Surface(
+                                color = RoyalMidnight.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.player_diag_title),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GoldPrimary
+                                    )
+                                    if (st.isDiagnosingAccount) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = GoldPrimary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.player_diag_checking),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (diag != null) {
+                                        val connColor = if (diag.isConnectionsFull) MaterialTheme.colorScheme.error else EmeraldBright
+                                        val statusColor = if (diag.isAccountBlocked) MaterialTheme.colorScheme.error else EmeraldBright
+                                        Text(
+                                            text = "Status: ${diag.status}${if (diag.isTrial) " (Trial)" else ""}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = statusColor
+                                        )
+                                        if (diag.maxConnections != null) {
+                                            Text(
+                                                text = "Connections: ${diag.activeConnections ?: "?"} / ${diag.maxConnections}" +
+                                                    if (diag.isConnectionsFull) " (FULL)" else "",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = connColor
+                                            )
+                                        }
+                                        if (diag.allowedOutputFormats.isNotEmpty()) {
+                                            Text(
+                                                text = "Allowed: ${diag.allowedOutputFormats.joinToString(", ").uppercase()}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.85f)
+                                            )
+                                        }
+                                        diag.expiryEpochMs?.let { exp ->
+                                            val fmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
+                                            Text(
+                                                text = "Expires: ${fmt.format(Date(exp))}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        if (diag.serverMessage.isNotBlank()) {
+                                            Text(
+                                                text = "Panel: ${diag.serverMessage}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = StatusWarning
+                                            )
+                                        }
+                                    }
+                                    if (!st.responseHeadersSummary.isNullOrBlank()) {
+                                        Text(
+                                            text = st.responseHeadersSummary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (st.triedModes.isNotEmpty()) {
+                                        Text(
+                                            text = "Tried: ${st.triedModes.joinToString(" → ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick one-tap Format & User-Agent overrides
+                        if (item.mediaType == MediaType.LIVE) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.player_format_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GoldPrimary
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(StreamFormatPreference.entries) { fmt ->
+                                        FilterChip(
+                                            selected = overrideFormat == fmt,
+                                            onClick = { overrideFormat = fmt },
+                                            label = { Text(fmt.label, maxLines = 1) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = GoldPrimary,
+                                                selectedLabelColor = ObsidianVoid
+                                            )
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.player_ua_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GoldPrimary
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(PlayerUserAgentPreset.entries) { ua ->
+                                        FilterChip(
+                                            selected = overrideUa == ua,
+                                            onClick = { overrideUa = ua },
+                                            label = { Text(ua.label, maxLines = 1) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = GoldPrimary,
+                                                selectedLabelColor = ObsidianVoid
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Button(
-                                onClick = { controller.retry() },
+                                onClick = {
+                                    if (item.mediaType == MediaType.LIVE) {
+                                        controller.retryWithOverride(overrideFormat, overrideUa)
+                                    } else {
+                                        controller.retry()
+                                    }
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = ObsidianVoid),
                                 modifier = Modifier.testTag("player_retry_button")
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.player_retry_stream))
+                                Text(stringResource(R.string.player_retry_stream), maxLines = 1)
                             }
                             TextButton(onClick = onClose) {
-                                Text(stringResource(R.string.action_back), color = Color.White)
+                                Text(stringResource(R.string.action_back), color = Color.White, maxLines = 1)
                             }
                         }
                     }

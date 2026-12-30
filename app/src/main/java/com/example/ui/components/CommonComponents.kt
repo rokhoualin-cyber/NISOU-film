@@ -134,18 +134,12 @@ fun RoyalAmbientBackdrop(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun NisouLogoMark(size: Dp = 38.dp) {
-    val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.ic_royal_nisou4k) else null
-    AsyncImage(
-        model = R.drawable.ic_royal_nisou4k,
+fun NisouLogoMark(size: Dp = 40.dp) {
+    androidx.compose.foundation.Image(
+        painter = painterResource(R.drawable.ic_royal_nisou4k),
         contentDescription = "NISOU4K",
-        placeholder = previewPainter,
-        error = previewPainter,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, Brush.linearGradient(listOf(GoldPrimary, SilverPrimary)), RoundedCornerShape(12.dp))
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.size(size)
     )
 }
 

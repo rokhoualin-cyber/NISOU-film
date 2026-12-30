@@ -442,4 +442,176 @@ class NisouCoreUnitTest {
             RedactedLogger.logSink = null
         }
     }
+
+    @Test
+    fun errorMapper_handlesHttp456And458WithFallbackNoSpamRetry() {
+        val e456 = IptvErrorMapper.fromHttpCode(456, serverSnippet = "Max connections reached")
+        assertTrue(e456 is IptvError.StreamRejected456)
+        assertEquals("HTTP_456", e456.code)
+        assertEquals(456, e456.httpStatusCode)
+        assertTrue(e456.title.contains("Max connections reached"))
+        assertFalse(IptvErrorMapper.shouldRetry(e456))
+        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e456))
+        assertTrue(IptvErrorMapper.isWarningCode(e456.code))
+
+        val e458 = IptvErrorMapper.fromHttpCode(458)
+        assertTrue(e458 is IptvError.StreamRejected456)
+        assertEquals("HTTP_458", e458.code)
+        assertFalse(IptvErrorMapper.shouldRetry(e458))
+        assertTrue(IptvErrorMapper.shouldTryPlayerFallback(e458))
+    }
+
+    @Test
+    fun alternateXtreamLiveUrl_switchesHlsAndTsOnlyForXtreamLive() {
+        assertEquals(
+            "http://panel.test:8080/live/alice/secret/12345.ts",
+            NisouHttpClient.alternateXtreamLiveUrl("http://panel.test:8080/live/alice/secret/12345.m3u8")
+        )
+        assertEquals(
+            "https://panel.test:8443/live/alice/secret/12345.m3u8?token=abc",
+            NisouHttpClient.alternateXtreamLiveUrl("https://panel.test:8443/live/alice/secret/12345.ts?token=abc")
+        )
+        assertEquals(
+            null,
+            NisouHttpClient.alternateXtreamLiveUrl("http://panel.test:8080/movie/alice/secret/999.mp4")
+        )
+        assertEquals(
+            null,
+            NisouHttpClient.alternateXtreamLiveUrl("http://cdn.test/channel.m3u8")
+        )
+    }
+
+    @Test
+    fun qrTransferCodec_validatesUrlsAliasesAndRejectsNoise() {
+        // Reject invalid random strings
+        assertEquals(null, QrTransferCodec.parseTransferString("hello.world"))
+        assertEquals(null, QrTransferCodec.parseTransferString("   "))
+
+        // Query param aliases (user=/pass=)
+        val shortXtream = QrTransferCodec.parseTransferString("http://host.test:8080/get.php?user=u1&pass=p1")
+        assertNotNull(shortXtream)
+        assertEquals(ProtocolType.XTREAM, shortXtream!!.type)
+        assertEquals("u1", shortXtream.username)
+        assertEquals("p1", shortXtream.password)
+
+        // UserInfo form (http://user:pass@host:port/...)
+        val userInfoXtream = QrTransferCodec.parseTransferString("http://ali:secret@host.test:8080/playlist.m3u")
+        assertNotNull(userInfoXtream)
+        assertEquals(ProtocolType.XTREAM, userInfoXtream!!.type)
+        assertEquals("http://host.test:8080", userInfoXtream.serverUrl)
+        assertEquals("ali", userInfoXtream.username)
+        assertEquals("secret", userInfoXtream.password)
+
+        // Bare host with port accepted
+        val barePort = QrTransferCodec.parseTransferString("panel.test:8080/list.m3u8")
+        assertNotNull(barePort)
+        assertEquals(ProtocolType.M3U8, barePort!!.type)
+
+        // Ensure query param like tarmac=1 doesn't falsely trigger Stalker when not ?mac= or &mac=
+        val notStalker = QrTransferCodec.parseTransferString("http://cdn.test/live/tarmac=1.m3u8")
+        assertNotNull(notStalker)
+        assertEquals(ProtocolType.M3U8, notStalker!!.type)
+    }
+
+    @Test
+    fun buildLiveStreamCandidates_buildsOrderedUniqueCandidatesAndSkipsVod() {
+        val auto = NisouHttpClient.buildLiveStreamCandidates(
+            "http://panel.test:8080/live/alice/secret/12345.m3u8",
+            com.example.core.model.StreamFormatPreference.AUTO
+        )
+        assertEquals(
+            listOf(
+                "http://panel.test:8080/live/alice/secret/12345.m3u8",
+                "http://panel.test:8080/live/alice/secret/12345.ts",
+                "http://panel.test:8080/alice/secret/12345.ts",
+                "http://panel.test:8080/alice/secret/12345"
+            ),
+            auto.map { it.first }
+        )
+
+        val tsFirst = NisouHttpClient.buildLiveStreamCandidates(
+            "http://panel.test:8080/live/alice/secret/12345.m3u8?token=x",
+            com.example.core.model.StreamFormatPreference.TS
+        )
+        assertEquals("http://panel.test:8080/live/alice/secret/12345.ts?token=x", tsFirst.first().first)
+        assertEquals("TS", tsFirst.first().second)
+        assertTrue(tsFirst.any { it.first == "http://panel.test:8080/alice/secret/12345?token=x" })
+
+        val hlsFirst = NisouHttpClient.buildLiveStreamCandidates(
+            "http://panel.test:8080/alice/secret/12345.ts",
+            com.example.core.model.StreamFormatPreference.HLS
+        )
+        assertEquals("http://panel.test:8080/live/alice/secret/12345.m3u8", hlsFirst.first().first)
+        assertEquals("HLS", hlsFirst.first().second)
+
+        val vod = NisouHttpClient.buildLiveStreamCandidates("http://panel.test:8080/movie/alice/secret/999.mp4")
+        assertEquals(listOf("http://panel.test:8080/movie/alice/secret/999.mp4"), vod.map { it.first })
+
+        val nonXtream = NisouHttpClient.buildLiveStreamCandidates("https://cdn.example.org/channel/master.m3u8")
+        assertEquals(listOf("https://cdn.example.org/channel/master.m3u8"), nonXtream.map { it.first })
+    }
+
+    @Test
+    fun extractXtreamAccountFromStreamUrl_handlesAllFormatsAndIgnoresReserved() {
+        val live = NisouHttpClient.extractXtreamAccountFromStreamUrl("http://panel.test:8080/live/u1/p1/55.m3u8")
+        assertNotNull(live)
+        assertEquals("http://panel.test:8080", live!!.serverBaseUrl)
+        assertEquals("u1", live.username)
+        assertEquals("p1", live.password)
+
+        val movie = NisouHttpClient.extractXtreamAccountFromStreamUrl("https://panel.test:8443/movie/u2/p2/77.mp4")
+        assertNotNull(movie)
+        assertEquals("https://panel.test:8443", movie!!.serverBaseUrl)
+        assertEquals("u2", movie.username)
+        assertEquals("p2", movie.password)
+
+        val root = NisouHttpClient.extractXtreamAccountFromStreamUrl("http://panel.test:8080/u3/p3/999.ts")
+        assertNotNull(root)
+        assertEquals("u3", root!!.username)
+        assertEquals("p3", root.password)
+
+        assertEquals(null, NisouHttpClient.extractXtreamAccountFromStreamUrl("http://panel.test:8080/timeshift/u3/123"))
+        assertEquals(null, NisouHttpClient.extractXtreamAccountFromStreamUrl("http://cdn.test/hls/master.m3u8"))
+    }
+
+    @Test
+    fun m3uParser_capturesExtVlcOptHeadersAndResetsBetweenEntries() {
+        val sample = """
+            #EXTM3U
+            #EXTINF:-1 group-title="Sports",Protected Channel
+            #EXTVLCOPT:http-user-agent=TiviMate/4.7.0
+            #EXTVLCOPT:http-referrer=https://origin.example/
+            #EXTVLCOPT:http-origin=https://origin.example
+            http://panel.test:8080/live/u/p/1.m3u8
+            #EXTINF:-1 group-title="News",Plain Channel
+            http://panel.test:8080/live/u/p/2.m3u8
+        """.trimIndent()
+
+        val items = M3uParser.parse(StringReader(sample), subscriptionId = 5L)
+        assertEquals(2, items.size)
+        assertEquals("TiviMate/4.7.0", items[0].httpHeaders["User-Agent"])
+        assertEquals("https://origin.example/", items[0].httpHeaders["Referer"])
+        assertEquals("https://origin.example", items[0].httpHeaders["Origin"])
+        assertTrue(items[1].httpHeaders.isEmpty())
+    }
+
+    @Test
+    fun redactHeadersSummary_keepsSafeHeadersAndDropsSecrets() {
+        val headers = mapOf(
+            "Server" to listOf("nginx/1.24"),
+            "Content-Type" to listOf("video/mp2t"),
+            "Set-Cookie" to listOf("PHPSESSID=secret123"),
+            "Authorization" to listOf("Bearer topsecret"),
+            "CF-Ray" to listOf("8abc123-MAD")
+        )
+        val summary = NisouHttpClient.redactHeadersSummary(headers)
+        assertNotNull(summary)
+        assertTrue(summary!!.contains("Server: nginx/1.24"))
+        assertTrue(summary.contains("Content-Type: video/mp2t"))
+        assertTrue(summary.contains("CF-Ray: 8abc123-MAD"))
+        assertFalse(summary.contains("secret123"))
+        assertFalse(summary.contains("topsecret"))
+        assertFalse(summary.contains("Set-Cookie"))
+        assertFalse(summary.contains("Authorization"))
+    }
 }

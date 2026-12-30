@@ -7,6 +7,7 @@ import com.example.core.data.MasterDatabase
 import com.example.core.data.MediaItemEntity
 import com.example.core.data.SubscriptionDatabaseManager
 import com.example.core.data.SubscriptionEntity
+import com.example.core.network.fetchAccountDiagnostics
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -653,5 +654,123 @@ class ExampleRobolectricTest {
             dbManager.clearAllCaches()
             master.close()
         }
+    }
+
+    @Test
+    fun qrTransferCodec_roundTripAndJsonAliasesInAndroid() {
+        val codec = com.example.core.network.QrTransferCodec
+        val payload = codec.encodePayload(
+            name = "اشتراك VIP",
+            type = com.example.core.model.ProtocolType.XTREAM,
+            serverUrl = "http://panel.example:8080",
+            username = "ali",
+            password = "pw1",
+            macAddress = ""
+        )
+        val bmp = codec.generateQrBitmap(payload, 512)
+        org.junit.Assert.assertNotNull(bmp)
+        try {
+            val decoded = codec.decodeQrBitmap(bmp!!)
+            assertEquals(payload, decoded)
+            val parsed = codec.parseTransferString(decoded!!)
+            org.junit.Assert.assertNotNull(parsed)
+            assertEquals("اشتراك VIP", parsed!!.name)
+            assertEquals(com.example.core.model.ProtocolType.XTREAM, parsed.type)
+            assertEquals("http://panel.example:8080", parsed.serverUrl)
+            assertEquals("ali", parsed.username)
+            assertEquals("pw1", parsed.password)
+
+            // Also verify JSON field aliases & invalid URL rejection
+            val aliasJson = """{"serverUrl":"http://alias.example:8080","type":"XTREAM","username":"bob","password":"secret","name":"Alias"}"""
+            val aliasParsed = codec.parseTransferString(aliasJson)
+            org.junit.Assert.assertNotNull(aliasParsed)
+            assertEquals("http://alias.example:8080", aliasParsed!!.serverUrl)
+            assertEquals("bob", aliasParsed.username)
+            assertNull(codec.parseTransferString("""{"url":"ftp://bad.example","type":"M3U"}"""))
+        } finally {
+            bmp?.recycle()
+        }
+    }
+
+    @Test
+    fun xtreamAccountDiagnostics_parsesFullConnectionsAndAllowedFormats() = runTest {
+        val server = java.net.ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val body = """
+                            {
+                              "user_info": {
+                                "auth": 1,
+                                "status": "Active",
+                                "active_cons": "2",
+                                "max_connections": "2",
+                                "exp_date": "1893456000",
+                                "is_trial": "0",
+                                "allowed_output_formats": ["ts", "m3u8"],
+                                "message": "Panel active for user"
+                              }
+                            }
+                        """.trimIndent()
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().write(bytes)
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        try {
+            val client = com.example.core.network.XtreamClient(
+                com.example.core.network.NisouHttpClient.create(timeoutSeconds = 5)
+            )
+            val (diag, err) = client.fetchAccountDiagnostics(
+                rawServerUrl = "http://127.0.0.1:${server.localPort}",
+                rawUsername = "demo",
+                rawPassword = "secret"
+            )
+            assertNull(err)
+            org.junit.Assert.assertNotNull(diag)
+            assertEquals("Active", diag!!.status)
+            assertEquals(2, diag.activeConnections)
+            assertEquals(2, diag.maxConnections)
+            org.junit.Assert.assertTrue(diag.isConnectionsFull)
+            org.junit.Assert.assertFalse(diag.isAccountBlocked)
+            assertEquals(listOf("ts", "m3u8"), diag.allowedOutputFormats)
+        } finally {
+            running.set(false)
+            server.close()
+        }
+    }
+
+    @Test
+    fun logoAndSplash_useTrueTransparentPngAndFiveSecondDuration() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_royal_nisou4k)
+        org.junit.Assert.assertNotNull(bmp)
+        try {
+            assertEquals(0, android.graphics.Color.alpha(bmp.getPixel(0, 0)))
+            assertEquals(0, android.graphics.Color.alpha(bmp.getPixel(bmp.width - 1, 0)))
+            assertEquals(0, android.graphics.Color.alpha(bmp.getPixel(0, bmp.height - 1)))
+            assertEquals(0, android.graphics.Color.alpha(bmp.getPixel(bmp.width - 1, bmp.height - 1)))
+            // Center of the emblem should remain opaque
+            org.junit.Assert.assertTrue(android.graphics.Color.alpha(bmp.getPixel(bmp.width / 2, bmp.height / 2)) > 200)
+        } finally {
+            bmp.recycle()
+        }
+        assertEquals(5000L, com.example.ui.screens.SPLASH_DURATION_MS)
     }
 }

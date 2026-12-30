@@ -16,13 +16,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,15 +55,24 @@ import com.example.core.model.AppLanguage
 import com.example.core.model.AppSection
 import com.example.core.model.BackdropStyle
 import com.example.core.model.DnsMode
+import com.example.core.model.PlayerUserAgentPreset
 import com.example.core.model.QualityPreference
+import com.example.core.model.StreamFormatPreference
 import com.example.core.model.UpdateCheckState
+import com.example.core.model.UpdateLogLevel
+import com.example.core.model.UpdateStage
 import com.example.core.model.UserSettings
+import com.example.ui.components.formatBytesPair
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.CyanOptical
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StatusConnected
+import com.example.ui.theme.StatusError
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -69,15 +83,22 @@ fun SettingsScreen(
     onQualityChange: (QualityPreference) -> Unit,
     onSaveNetwork: (dnsMode: DnsMode, customDns: String, timeoutSec: Int) -> Unit,
     onSavePlayer: (subSize: Int, preferArabic: Boolean, autoReconnect: Boolean, hwDecode: Boolean) -> Unit,
+    onSavePlaybackCompat: (StreamFormatPreference, PlayerUserAgentPreset) -> Unit = { _, _ -> },
     onOpenSubscriptions: () -> Unit,
     onOpenFavorites: () -> Unit,
     onClearCache: () -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    onToggleAutoUpdate: (Boolean) -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onRetryUpdate: () -> Unit = {},
+    onSyncRemoteConfig: () -> Unit = {},
+    onClearUpdateLogs: () -> Unit = {}
 ) {
     var selectedDnsMode by remember(settings.dnsMode) { mutableStateOf(settings.dnsMode) }
     var dnsInput by remember(settings.customDnsHost) { mutableStateOf(settings.customDnsHost) }
     var timeoutSlider by remember(settings.connectionTimeoutSec) { mutableFloatStateOf(settings.connectionTimeoutSec.toFloat()) }
     var subSizeSlider by remember(settings.subtitleSizeSp) { mutableFloatStateOf(settings.subtitleSizeSp.toFloat()) }
+    var showUpdateLogs by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -248,6 +269,45 @@ fun SettingsScreen(
         item {
             SettingsCard(title = stringResource(R.string.set_player)) {
                 Text(
+                    text = stringResource(R.string.player_format_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GoldPrimary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(StreamFormatPreference.entries) { fmt ->
+                        FilterChip(
+                            selected = settings.streamFormatPreference == fmt,
+                            onClick = { onSavePlaybackCompat(fmt, settings.playerUserAgentPreset) },
+                            label = { Text(fmt.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = ObsidianVoid
+                            ),
+                            modifier = Modifier.height(48.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.player_ua_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GoldPrimary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(PlayerUserAgentPreset.entries) { ua ->
+                        FilterChip(
+                            selected = settings.playerUserAgentPreset == ua,
+                            onClick = { onSavePlaybackCompat(settings.streamFormatPreference, ua) },
+                            label = { Text(ua.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = ObsidianVoid
+                            ),
+                            modifier = Modifier.height(48.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
                     text = "${stringResource(R.string.set_subtitles)}: ${subSizeSlider.toInt()}sp",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White
@@ -323,7 +383,7 @@ fun SettingsScreen(
             }
         }
 
-        // Safe Optional Update Checker & About
+        // Smart Online Auto Update, Remote Config & About
         item {
             SettingsCard(title = stringResource(R.string.set_about)) {
                 Text(
@@ -336,25 +396,185 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = CyanOptical
                 )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onCheckUpdates,
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = ObsidianVoid),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("check_updates_button")
-                ) {
-                    Icon(Icons.Rounded.SystemUpdate, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.set_updates))
+                Text(
+                    text = "Source: rokhoualin-cyber/NISOU-film (main · HTTPS)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SettingSwitchRow(
+                    label = stringResource(R.string.update_auto_toggle),
+                    checked = settings.autoUpdateEnabled,
+                    onCheckedChange = onToggleAutoUpdate
+                )
+                Text(
+                    text = stringResource(R.string.update_installer_honesty_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (updateState.stage == UpdateStage.DOWNLOADING) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "${stringResource(R.string.update_banner_downloading, updateState.progressPercent)} · ${formatBytesPair(updateState.downloadedBytes, updateState.totalBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GoldPrimary
+                    )
+                    LinearProgressIndicator(
+                        progress = { (updateState.progressPercent / 100f).coerceIn(0f, 1f) },
+                        color = GoldPrimary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        Button(
+                            onClick = onCheckUpdates,
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = ObsidianVoid),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(RoundedCornerShape(12.dp))
+                                .testTag("check_updates_button")
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.set_updates))
+                        }
+                    }
+                    if (updateState.stage == UpdateStage.READY_TO_INSTALL || updateState.stage == UpdateStage.PERMISSION_REQUIRED) {
+                        item {
+                            Button(
+                                onClick = onInstallUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = StatusConnected, contentColor = ObsidianVoid),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .tvFocusRing(RoundedCornerShape(12.dp))
+                                    .testTag("settings_install_update_button")
+                            ) {
+                                Icon(Icons.Rounded.Verified, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    stringResource(
+                                        if (updateState.stage == UpdateStage.READY_TO_INSTALL) R.string.update_action_install
+                                        else R.string.update_action_allow_install
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (updateState.stage == UpdateStage.FAILED && updateState.pendingManifest != null) {
+                        item {
+                            OutlinedButton(
+                                onClick = onRetryUpdate,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .tvFocusRing(RoundedCornerShape(12.dp))
+                            ) {
+                                Icon(Icons.Rounded.Refresh, null, tint = GoldPrimary)
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_retry), color = GoldPrimary)
+                            }
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = onSyncRemoteConfig,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(RoundedCornerShape(12.dp))
+                                .testTag("sync_remote_config_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudSync, null, tint = CyanOptical)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.update_sync_config), color = Color.White)
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { showUpdateLogs = !showUpdateLogs },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(RoundedCornerShape(12.dp))
+                                .testTag("toggle_update_logs_button")
+                        ) {
+                            Icon(Icons.Rounded.History, null, tint = GoldPrimary)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.update_logs_title), color = GoldPrimary)
+                        }
+                    }
                 }
                 if (updateState.message.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = updateState.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (updateState.stage == UpdateStage.FAILED) StatusError else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                val cfg = updateState.remoteConfig
+                val announcement = cfg.localizedAnnouncement(settings.language)
+                if (cfg.sourceVerified) {
+                    Text(
+                        text = "Remote Config v${cfg.configVersion}${if (announcement.isNotBlank()) " · $announcement" else ""}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CyanOptical
+                    )
+                }
+                if (showUpdateLogs) {
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        color = ObsidianVoid.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_logs_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = GoldPrimary
+                                )
+                                if (updateState.logEntries.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = onClearUpdateLogs,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text(stringResource(R.string.action_clear), color = Color.White)
+                                    }
+                                }
+                            }
+                            if (updateState.logEntries.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.update_logs_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                val fmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.US) }
+                                updateState.logEntries.take(15).forEach { entry ->
+                                    val entryColor = when (entry.level) {
+                                        UpdateLogLevel.ERROR -> StatusError
+                                        UpdateLogLevel.SUCCESS -> StatusConnected
+                                        UpdateLogLevel.WARN -> GoldPrimary
+                                        UpdateLogLevel.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Text(
+                                        text = "${fmt.format(Date(entry.timestampMs))} [${entry.category}] ${entry.message}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = entryColor
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

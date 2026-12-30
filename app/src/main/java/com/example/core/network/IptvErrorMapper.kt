@@ -29,6 +29,10 @@ object IptvErrorMapper {
                 detail = detail?.let { "Too many requests (HTTP 429)$it" },
                 retryAfterSec = retryAfterSec
             )
+            456, 458 -> IptvError.StreamRejected456(
+                detail = detail?.let { "Stream rejected by IPTV panel (HTTP $code)$it" },
+                statusCode = code
+            )
             511 -> IptvError.Unauthorized(
                 detail = detail?.let { "Network/panel authentication required (HTTP 511)$it" }
                     ?: "Panel authentication required (HTTP 511). Verify your credentials or active account.",
@@ -111,6 +115,7 @@ object IptvErrorMapper {
         is IptvError.ConnectionReset,
         is IptvError.Forbidden,
         is IptvError.NotAcceptable,
+        is IptvError.StreamRejected456,
         is IptvError.ProviderBlockedOrRateLimited512,
         is IptvError.BadGateway502,
         is IptvError.ServiceUnavailable503,
@@ -120,7 +125,7 @@ object IptvErrorMapper {
     }
 
     fun isWarningCode(errorCode: String?): Boolean = when (errorCode) {
-        "HTTP_512", "HTTP_502", "HTTP_503", "HTTP_504", "HTTP_429",
+        "HTTP_456", "HTTP_458", "HTTP_512", "HTTP_502", "HTTP_503", "HTTP_504", "HTTP_429",
         "HTTP_520", "HTTP_521", "HTTP_522", "HTTP_523", "HTTP_524", "HTTP_525", "HTTP_526",
         "CONNECT_TIMEOUT", "SOCKET_TIMEOUT", "TIMEOUT", "ECONNRESET" -> true
         else -> false

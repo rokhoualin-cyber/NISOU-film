@@ -13,6 +13,7 @@ import com.example.core.network.M3uParser
 import com.example.core.network.NisouHttpClient
 import com.example.core.network.StalkerClient
 import com.example.core.network.XtreamClient
+import com.example.core.network.fetchAccountDiagnostics
 import com.example.core.security.RedactedLogger
 import com.example.core.security.SubscriptionCrypto
 import kotlinx.coroutines.Dispatchers
@@ -197,15 +198,17 @@ class SubscriptionRepository(
         if (!primaryDns.isReachableByDns) {
             val altHint = when {
                 alternateDns?.isReachableByDns == true ->
-                    " Alternate ${alternateDns.resolverLabel} DID resolve it — switch DNS in Settings > DNS & Network."
+                    "\nAlternate ${alternateDns.resolverLabel} DID resolve it — switch DNS in Settings > DNS & Network."
+                alternateDns != null && alternateDns.detail.contains("NXDOMAIN", ignoreCase = true) ->
+                    "\nAlternate ${alternateDns.resolverLabel} returned NXDOMAIN: this domain does not exist in global DNS. Ask your provider for a working URL or check spelling."
                 alternateDns != null ->
-                    " Alternate ${alternateDns.resolverLabel} also failed (${alternateDns.status.name}). Verify domain spelling or server status."
+                    "\nAlternate ${alternateDns.resolverLabel} also failed (${alternateDns.status.name}). Verify domain spelling or ask your provider for an active server address."
                 else -> ""
             }
             val dnsError = when (primaryDns.status) {
                 com.example.core.model.DnsCheckStatus.TIMEOUT -> IptvError.ConnectTimeout()
                 com.example.core.model.DnsCheckStatus.INVALID_HOST -> IptvError.InvalidUrl(primaryDns.detail)
-                else -> IptvError.DnsFailure(primaryDns.detail + altHint)
+                else -> IptvError.DnsFailure(primaryDns.detail.trimEnd('.') + "." + altHint)
             }
             dao.update(
                 entity.copy(
@@ -466,6 +469,58 @@ class SubscriptionRepository(
             seriesTitle = seriesItem.title,
             fallbackPoster = seriesItem.logoUrl
         )
+    }
+
+    /**
+     * Performs a tiny read-only player_api.php diagnostic check to explain HTTP 456/458/403
+     * (active_cons, max_connections, status, expiry, allowed_output_formats) without touching saved data.
+     */
+    suspend fun diagnosePlaybackAccount(
+        item: MediaItemUi,
+        settings: UserSettings
+    ): com.example.core.network.XtreamAccountDiagnostics? = withContext(Dispatchers.IO) {
+        val fromStream = NisouHttpClient.extractXtreamAccountFromStreamUrl(item.streamUrl)
+        val summary = dao.getById(item.subscriptionId)?.toSummary()
+        val parsed = when {
+            summary?.type == ProtocolType.XTREAM && summary.username.isNotBlank() ->
+                com.example.core.network.ParsedXtreamUrl(summary.serverUrl, summary.username, summary.password)
+            fromStream != null && !fromStream.username.isNullOrBlank() && !fromStream.password.isNullOrBlank() ->
+                fromStream
+            summary != null -> parseXtreamGetPhp(summary.serverUrl)
+            else -> null
+        } ?: return@withContext null
+
+        val user = parsed.username?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val pass = parsed.password?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val client = NisouHttpClient.create(
+            timeoutSeconds = minOf(settings.connectionTimeoutSec, 8),
+            customDnsHost = settings.effectiveDnsConfig,
+            forceHttp11 = true
+        )
+        runCatching {
+            com.example.core.network.XtreamClient(client)
+                .fetchAccountDiagnostics(parsed.serverBaseUrl, user, pass)
+                .first
+        }.getOrNull()
+    }
+
+    /**
+     * Resolves Stalker channels via create_link when applicable. Returns original URL for Xtream/M3U.
+     */
+    suspend fun resolvePlayableUrl(
+        item: MediaItemUi,
+        settings: UserSettings
+    ): String = withContext(Dispatchers.IO) {
+        val summary = dao.getById(item.subscriptionId)?.toSummary() ?: return@withContext item.streamUrl
+        if (summary.type != ProtocolType.STALKER) return@withContext item.streamUrl
+        val client = NisouHttpClient.create(
+            timeoutSeconds = minOf(settings.connectionTimeoutSec, 10),
+            customDnsHost = settings.effectiveDnsConfig,
+            forceHttp11 = true
+        )
+        runCatching {
+            StalkerClient(client).resolvePlayableStreamUrl(summary.serverUrl, summary.macAddress, item.streamUrl)
+        }.getOrNull() ?: item.streamUrl
     }
 
     /**

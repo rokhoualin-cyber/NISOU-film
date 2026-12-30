@@ -165,6 +165,40 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         fetchChannelsInternal(subscriptionId, resolvedEndpoint, cleanMac, token, maxItems)
     }
 
+    /**
+     * Resolves a Stalker channel command via type=itv&action=create_link to obtain a fresh
+     * tokenized stream URL (required by many Ministra/Stalker panels that return HTTP 456/403 on raw cmd).
+     */
+    suspend fun resolvePlayableStreamUrl(
+        rawPortalUrl: String,
+        rawMacAddress: String,
+        rawCmd: String
+    ): String? = withContext(Dispatchers.IO) {
+        val base = NisouHttpClient.validateUrl(rawPortalUrl).getOrNull() ?: return@withContext null
+        val cleanMac = NisouHttpClient.normalizeMacAddress(rawMacAddress) ?: return@withContext null
+        var resolvedEndpoint: String? = null
+        var token: String? = null
+        for (endpoint in candidateEndpoints(base)) {
+            val (tok, err) = handshake(endpoint, cleanMac)
+            if (!tok.isNullOrBlank() && err == null) {
+                resolvedEndpoint = endpoint
+                token = tok
+                break
+            }
+            if (err is IptvError.DnsFailure || err is IptvError.ConnectionRefused || err is IptvError.TlsError) break
+        }
+        val endpoint = resolvedEndpoint ?: return@withContext null
+        val tok = token ?: return@withContext null
+        val encodedCmd = URLEncoder.encode(rawCmd.trim(), "UTF-8")
+        val url = "$endpoint?type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=undefined&disable_ad=0&download=0&JsHttpRequest=1-xml"
+        val (body, err) = executeStalkerGet(url, cleanMac, tok)
+        if (err != null || body.isNullOrBlank()) return@withContext null
+        val cmd = runCatching {
+            JSONObject(body).optJSONObject("js")?.optString("cmd")
+        }.getOrNull()?.replace(Regex("^ffrt\\s+|^ffmpeg\\s+"), "")?.trim()
+        cmd?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+    }
+
     private fun candidateEndpoints(base: String): List<String> {
         val clean = base.trimEnd('/')
         return when {

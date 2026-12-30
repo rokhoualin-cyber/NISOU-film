@@ -16,8 +16,10 @@ import com.example.core.model.DnsMode
 import com.example.core.model.IptvError
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
+import com.example.core.model.PlayerUserAgentPreset
 import com.example.core.model.ProtocolType
 import com.example.core.model.QualityPreference
+import com.example.core.model.StreamFormatPreference
 import com.example.core.model.SubscriptionSummary
 import com.example.core.model.UpdateCheckState
 import com.example.core.model.UserSettings
@@ -107,8 +109,47 @@ class MainViewModel(
     private val _testingDnsSubId = MutableStateFlow<Long?>(null)
     val testingDnsSubId: StateFlow<Long?> = _testingDnsSubId.asStateFlow()
 
-    private val _updateState = MutableStateFlow(UpdateCheckState(currentVersion = BuildConfig.VERSION_NAME))
-    val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
+    val updateState: StateFlow<UpdateCheckState> = container.updateCoordinator.state
+
+    private val _hasShownSplash = MutableStateFlow(false)
+    val hasShownSplash: StateFlow<Boolean> = _hasShownSplash.asStateFlow()
+
+    fun markSplashFinished() {
+        _hasShownSplash.value = true
+    }
+
+    init {
+        // Restore previous section seamlessly after an APK update
+        container.updateCoordinator.logStore.consumePostUpdateRestoreRoute()?.let { route ->
+            AppSection.entries.firstOrNull { it.route == route }?.let { restored ->
+                _currentSection.value = restored
+                _sectionBackStack.value = if (restored == AppSection.HOME) listOf(AppSection.HOME)
+                else listOf(AppSection.HOME, restored)
+            }
+        }
+
+        // Observe auto-update preference (ON by default) and keep JobScheduler + network callback in sync
+        viewModelScope.launch {
+            var didInitialCheck = false
+            container.settingsStore.settingsFlow
+                .map { it.autoUpdateEnabled }
+                .collect { enabled ->
+                    container.updateCoordinator.setAutoUpdateEnabled(enabled)
+                    if (enabled && !didInitialCheck) {
+                        didInitialCheck = true
+                        launch {
+                            container.updateCoordinator.checkAndDownloadIfAvailable(
+                                manual = false,
+                                reason = "startup"
+                            )
+                        }
+                        launch {
+                            container.updateCoordinator.syncRemoteConfig(manual = false)
+                        }
+                    }
+                }
+        }
+    }
 
     private val activeSubId: Flow<Long?> = activeSubscription.map { it?.id }
 
@@ -163,6 +204,7 @@ class MainViewModel(
             stack.add(section)
         }
         _sectionBackStack.value = stack
+        container.updateCoordinator.logStore.saveLastSection(section.route)
     }
 
     fun navigateBack(): Boolean {
@@ -439,6 +481,19 @@ class MainViewModel(
         )
     }
 
+    fun savePlaybackCompat(
+        streamFormat: StreamFormatPreference,
+        userAgentPreset: PlayerUserAgentPreset
+    ) = viewModelScope.launch {
+        container.settingsStore.updatePlaybackCompat(streamFormat, userAgentPreset)
+    }
+
+    suspend fun diagnosePlaybackAccount(item: MediaItemUi) =
+        container.subscriptionRepository.diagnosePlaybackAccount(item, settings.value)
+
+    suspend fun resolvePlayableUrl(item: MediaItemUi): String =
+        container.subscriptionRepository.resolvePlayableUrl(item, settings.value)
+
     fun clearCache() = viewModelScope.launch {
         withContext(Dispatchers.IO) {
             val cacheDir = getApplication<Application>().cacheDir
@@ -448,21 +503,37 @@ class MainViewModel(
         _statusBanner.value = "Image & temporary caches cleared."
     }
 
+    fun setAutoUpdateEnabled(enabled: Boolean) = viewModelScope.launch {
+        container.settingsStore.updateAutoUpdateEnabled(enabled)
+        container.updateCoordinator.setAutoUpdateEnabled(enabled)
+    }
+
     fun checkForUpdates() = viewModelScope.launch {
-        _updateState.value = UpdateCheckState(
-            checking = true,
-            currentVersion = BuildConfig.VERSION_NAME,
-            message = "Verifying update endpoint signature…"
-        )
-        // Honest check: no external unverified update server configured in this build.
-        // Never downloads or installs unknown APKs.
-        _updateState.value = UpdateCheckState(
-            checking = false,
-            currentVersion = BuildConfig.VERSION_NAME,
-            latestVersion = BuildConfig.VERSION_NAME,
-            releaseNotes = "Configure an official signed HTTPS release manifest URL to enable remote updates.",
-            signatureVerified = true,
-            message = "You are on build ${BuildConfig.VERSION_NAME} (no unverified remote update server configured)."
-        )
+        container.updateCoordinator.checkAndDownloadIfAvailable(manual = true, reason = "manual")
+    }
+
+    fun retryUpdateDownload() = viewModelScope.launch {
+        container.updateCoordinator.retryPendingDownload()
+    }
+
+    fun installReadyUpdate() {
+        container.updateCoordinator.installReadyUpdate(_currentSection.value.route)
+    }
+
+    fun dismissUpdateBanner() {
+        container.updateCoordinator.dismissBanner()
+    }
+
+    fun refreshInstallPermissionState() {
+        container.updateCoordinator.refreshInstallPermissionState()
+    }
+
+    fun syncRemoteConfig() = viewModelScope.launch {
+        container.updateCoordinator.syncRemoteConfig(manual = true)
+        _statusBanner.value = "Remote config check finished."
+    }
+
+    fun clearUpdateLogs() {
+        container.updateCoordinator.clearUpdateLogs()
     }
 }

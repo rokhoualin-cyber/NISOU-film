@@ -452,6 +452,8 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             )
         }
     }
+
+    internal fun executeDiagnosticGet(url: String): Pair<String?, IptvError?> = executeGet(url)
 }
 
 data class SeriesEpisodeItem(
@@ -466,6 +468,70 @@ data class SeriesEpisodeItem(
     val streamUrl: String,
     val mediaItem: MediaItemUi
 )
+
+data class XtreamAccountDiagnostics(
+    val status: String,
+    val activeConnections: Int?,
+    val maxConnections: Int?,
+    val expiryEpochMs: Long?,
+    val isTrial: Boolean,
+    val allowedOutputFormats: List<String>,
+    val serverMessage: String = ""
+) {
+    val isConnectionsFull: Boolean
+        get() = activeConnections != null && maxConnections != null && maxConnections > 0 && activeConnections >= maxConnections
+
+    val isAccountBlocked: Boolean
+        get() = status.equals("Expired", true) || status.equals("Banned", true) || status.equals("Disabled", true)
+}
+
+suspend fun XtreamClient.fetchAccountDiagnostics(
+    rawServerUrl: String,
+    rawUsername: String,
+    rawPassword: String
+): Pair<XtreamAccountDiagnostics?, IptvError?> = withContext(Dispatchers.IO) {
+    val parsed = NisouHttpClient.parseXtreamInput(rawServerUrl).getOrElse {
+        return@withContext null to IptvError.InvalidUrl(it.message ?: "Invalid Xtream URL")
+    }
+    val base = parsed.serverBaseUrl
+    val user = rawUsername.trim().ifBlank { parsed.username.orEmpty() }
+    val pass = rawPassword.ifBlank { parsed.password.orEmpty() }
+    if (user.isBlank() || pass.isBlank()) {
+        return@withContext null to IptvError.Unauthorized("Missing Xtream credentials.")
+    }
+    val url = "$base/player_api.php".toHttpUrlOrNull()?.newBuilder()
+        ?.addQueryParameter("username", user)
+        ?.addQueryParameter("password", pass)
+        ?.build()?.toString()
+        ?: return@withContext null to IptvError.InvalidUrl("Malformed Xtream API URL.")
+
+    val (body, err) = executeDiagnosticGet(url)
+    if (err != null) return@withContext null to err
+    val obj = runCatching { JSONObject(body.orEmpty()) }.getOrNull()
+        ?: return@withContext null to IptvError.EmptyResponse("Invalid JSON from panel API.")
+    val info = obj.optJSONObject("user_info")
+        ?: return@withContext null to IptvError.EmptyResponse("No user_info returned by panel.")
+
+    val formats = buildList {
+        val arr = info.optJSONArray("allowed_output_formats")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val f = arr.optString(i).trim()
+                if (f.isNotEmpty()) add(f.lowercase())
+            }
+        }
+    }
+    val diag = XtreamAccountDiagnostics(
+        status = info.optString("status").ifBlank { if (info.optInt("auth", 0) == 1) "Active" else "Unauthorized" },
+        activeConnections = info.optString("active_cons").toIntOrNull(),
+        maxConnections = info.optString("max_connections").toIntOrNull(),
+        expiryEpochMs = info.optString("exp_date").toLongOrNull()?.takeIf { it > 0L }?.let { it * 1000L },
+        isTrial = info.optString("is_trial") == "1" || info.optInt("is_trial", 0) == 1,
+        allowedOutputFormats = formats,
+        serverMessage = com.example.core.security.RedactedLogger.redactText(info.optString("message").trim())
+    )
+    diag to null
+}
 
 data class SeriesInfoResult(
     val title: String,

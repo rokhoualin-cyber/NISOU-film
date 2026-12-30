@@ -68,6 +68,13 @@
     <string name="player_brightness">Brightness</string>
     <string name="player_fullscreen">Fullscreen</string>
     <string name="player_retry_stream">Retry Stream</string>
+    <string name="player_error_456_hint">The IPTV server rejected this stream (HTTP 456/458). This usually happens when max simultaneous connections are reached, the session is active on another device, or a VPN/IP/format block is active. Both OkHttp and Native HttpURLConnection engines (VLC / Smarters / TiviMate / FFmpeg + HLS / TS / Direct) were tried automatically.</string>
+    <string name="player_error_max_conn">Your account reached its maximum simultaneous connections! Close the stream on other devices and wait 1–2 minutes before retrying.</string>
+    <string name="player_error_account_blocked">Your IPTV account status reported an issue directly from the provider panel.</string>
+    <string name="player_diag_title">Panel &amp; Stream Diagnosis</string>
+    <string name="player_diag_checking">Checking account status from panel API…</string>
+    <string name="player_format_label">Stream Format</string>
+    <string name="player_ua_label">Player User-Agent</string>
 
     <!-- Settings -->
     <string name="set_language">Language</string>
@@ -115,7 +122,7 @@
     <string name="dns_revert_system">Use System DNS</string>
     <string name="sub_delete_confirm_title">Delete Subscription?</string>
     <string name="sub_delete_confirm_desc">This removes the subscription and its isolated cached channels, favorites, and history from this device.</string>
-    <string name="sub_qr_hint">Pick a QR code image or paste an exported NISOU4K / M3U / Xtream transfer string.</string>
+    <string name="sub_qr_hint">Scan a QR code with your camera, pick a QR image, or paste a NISOU4K / M3U / Xtream / Stalker link.</string>
 
     <!-- Smart Hub & Help -->
     <string name="smart_hub_subtitle">Local intelligence driven by your watch history, language filters &amp; voice commands — zero paid APIs required.</string>
@@ -140,6 +147,11 @@
     <string name="qr_not_detected">No QR code detected in this image.</string>
     <string name="qr_invalid_payload">Invalid NISOU4K, Xtream, M3U, or Stalker payload.</string>
     <string name="qr_clipboard_empty">Clipboard is empty.</string>
+    <string name="qr_scan_camera">Scan with Camera</string>
+    <string name="qr_scan_aim_hint">Point the camera at a NISOU4K, Xtream, M3U, or Stalker QR code.</string>
+    <string name="qr_camera_permission_denied">Camera permission denied. You can still pick a QR image or paste a link.</string>
+    <string name="qr_camera_unavailable">Camera scanner is unavailable on this device. Use Pick Image or Paste instead.</string>
+    <string name="qr_toggle_flash">Toggle Flash</string>
     <string name="filter_all">All</string>
     <string name="filter_favorites">Favorites</string>
     <string name="movies_popular_row">Popular Movies</string>
@@ -150,4 +162,19 @@
     <string name="series_loading_episodes">Loading seasons &amp; episodes…</string>
     <string name="series_no_episodes">No episodes returned by provider for this series.</string>
     <string name="home_discover_title">Discover Worlds</string>
+
+    <!-- Smart Online Auto Update -->
+    <string name="update_auto_toggle">Automatic Updates (background)</string>
+    <string name="update_installer_honesty_note">Standard Android always asks for confirmation in the official installer before installing an update. Every APK is checked for SHA-256 and matching signing certificate.</string>
+    <string name="update_banner_available">Update available: v%1$s</string>
+    <string name="update_banner_downloading">Downloading update (%1$d%%)</string>
+    <string name="update_banner_verifying">Verifying SHA-256 &amp; signature…</string>
+    <string name="update_banner_ready">Update v%1$s ready to install</string>
+    <string name="update_banner_permission">Allow installing updates from NISOU4K</string>
+    <string name="update_banner_failed">Update failed — current version kept safe</string>
+    <string name="update_action_install">Install Update</string>
+    <string name="update_action_allow_install">Allow Install</string>
+    <string name="update_sync_config">Sync Config</string>
+    <string name="update_logs_title">Update Log</string>
+    <string name="update_logs_empty">No update events logged yet.</string>
 </resources>

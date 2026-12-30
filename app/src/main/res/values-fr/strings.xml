@@ -68,6 +68,13 @@
     <string name="player_brightness">Luminosité</string>
     <string name="player_fullscreen">Plein écran</string>
     <string name="player_retry_stream">Relancer le flux</string>
+    <string name="player_error_456_hint">Le serveur IPTV a refusé ce flux (HTTP 456/458). Cela arrive souvent lorsque la limite de connexions simultanées est atteinte, qu\'un VPN/IP est bloqué, ou que le format est rejeté. Les deux moteurs OkHttp et Native HTTP (VLC / Smarters / TiviMate / FFmpeg + HLS / TS / Direct) ont été essayés automatiquement.</string>
+    <string name="player_error_max_conn">Votre compte a atteint le nombre maximum de connexions simultanées ! Fermez le flux sur les autres appareils et attendez 1 à 2 minutes.</string>
+    <string name="player_error_account_blocked">Le panneau du fournisseur signale un problème sur le statut de votre compte.</string>
+    <string name="player_diag_title">Diagnostic Serveur &amp; Flux</string>
+    <string name="player_diag_checking">Vérification du statut du compte via l\'API…</string>
+    <string name="player_format_label">Format du flux</string>
+    <string name="player_ua_label">User-Agent du lecteur</string>
 
     <!-- Settings -->
     <string name="set_language">Langue</string>
@@ -115,7 +122,7 @@
     <string name="dns_revert_system">DNS système</string>
     <string name="sub_delete_confirm_title">Supprimer l\'abonnement ?</string>
     <string name="sub_delete_confirm_desc">Supprime cet abonnement et sa base isolée (favoris, historique et chaînes) de cet appareil.</string>
-    <string name="sub_qr_hint">Choisissez une image QR ou collez une chaîne NISOU4K, M3U ou Xtream.</string>
+    <string name="sub_qr_hint">Scannez un code QR avec la caméra, choisissez une image ou collez un lien NISOU4K, M3U, Xtream ou Stalker.</string>
 
     <!-- Smart Hub & Help -->
     <string name="smart_hub_subtitle">Intelligence locale basée sur votre historique, filtres et commandes vocales — sans API payante.</string>
@@ -140,6 +147,11 @@
     <string name="qr_not_detected">Aucun code QR détecté dans cette image.</string>
     <string name="qr_invalid_payload">Données invalides (NISOU4K / Xtream / M3U / Stalker).</string>
     <string name="qr_clipboard_empty">Le presse-papiers est vide.</string>
+    <string name="qr_scan_camera">Scanner avec la caméra</string>
+    <string name="qr_scan_aim_hint">Pointez la caméra vers un code QR NISOU4K, Xtream, M3U ou Stalker.</string>
+    <string name="qr_camera_permission_denied">Permission caméra refusée. Vous pouvez choisir une image QR ou coller le lien.</string>
+    <string name="qr_camera_unavailable">Scanner caméra indisponible sur cet appareil. Utilisez Choisir image ou Coller.</string>
+    <string name="qr_toggle_flash">Activer/désactiver le flash</string>
     <string name="filter_all">Tout</string>
     <string name="filter_favorites">Favoris</string>
     <string name="movies_popular_row">Films Populaires</string>
@@ -150,4 +162,19 @@
     <string name="series_loading_episodes">Chargement des saisons et épisodes…</string>
     <string name="series_no_episodes">Aucun épisode retourné par le serveur.</string>
     <string name="home_discover_title">Explorer les catégories</string>
+
+    <!-- Smart Online Auto Update -->
+    <string name="update_auto_toggle">Mises à jour automatiques (arrière-plan)</string>
+    <string name="update_installer_honesty_note">Android standard demande toujours votre confirmation via l\'installateur officiel. Chaque APK est vérifié (SHA-256 et certificat de signature).</string>
+    <string name="update_banner_available">Mise à jour disponible : v%1$s</string>
+    <string name="update_banner_downloading">Téléchargement (%1$d%%)</string>
+    <string name="update_banner_verifying">Vérification SHA-256 et signature…</string>
+    <string name="update_banner_ready">Mise à jour v%1$s prête</string>
+    <string name="update_banner_permission">Autoriser l\'installation depuis NISOU4K</string>
+    <string name="update_banner_failed">Échec — version actuelle conservée</string>
+    <string name="update_action_install">Installer</string>
+    <string name="update_action_allow_install">Autoriser</string>
+    <string name="update_sync_config">Sync Config</string>
+    <string name="update_logs_title">Journal</string>
+    <string name="update_logs_empty">Aucun événement enregistré.</string>
 </resources>

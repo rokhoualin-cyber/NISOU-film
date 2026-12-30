@@ -60,6 +60,30 @@ enum class DnsMode(val label: String, val presetValue: String) {
     }
 }
 
+enum class StreamFormatPreference(val label: String) {
+    AUTO("Auto"),
+    TS("MPEG-TS (.ts)"),
+    HLS("HLS (.m3u8)");
+
+    companion object {
+        fun fromName(name: String?): StreamFormatPreference =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
+enum class PlayerUserAgentPreset(val label: String, val userAgent: String) {
+    AUTO("Auto", ""),
+    VLC("VLC", "VLC/3.0.20 LibVLC/3.0.20"),
+    SMARTERS("Smarters", "IPTVSmartersPlayer"),
+    TIVIMATE("TiviMate", "TiviMate/4.7.0"),
+    FFMPEG("FFmpeg", "Lavf/60.3.100");
+
+    companion object {
+        fun fromName(name: String?): PlayerUserAgentPreset =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
 data class UserSettings(
     val language: AppLanguage = AppLanguage.ARABIC,
     val backdropStyle: BackdropStyle = BackdropStyle.OBSIDIAN_GOLD,
@@ -71,7 +95,10 @@ data class UserSettings(
     val preferArabicAudio: Boolean = true,
     val autoReconnectPlayer: Boolean = true,
     val hardwareDecoding: Boolean = true,
-    val allowCleartextLegacyHosts: Boolean = false
+    val allowCleartextLegacyHosts: Boolean = false,
+    val streamFormatPreference: StreamFormatPreference = StreamFormatPreference.AUTO,
+    val playerUserAgentPreset: PlayerUserAgentPreset = PlayerUserAgentPreset.AUTO,
+    val autoUpdateEnabled: Boolean = true
 ) {
     /** Effective DNS string passed to OkHttp / ExoPlayer / DNS probe. Empty means System DNS. */
     val effectiveDnsConfig: String
@@ -98,16 +125,8 @@ data class MediaItemUi(
     val isFavorite: Boolean = false,
     val resumePositionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val lastWatchedMs: Long = 0L
-)
-
-data class UpdateCheckState(
-    val checking: Boolean = false,
-    val currentVersion: String = "1.0.0",
-    val latestVersion: String? = null,
-    val releaseNotes: String? = null,
-    val signatureVerified: Boolean = false,
-    val message: String = ""
+    val lastWatchedMs: Long = 0L,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 sealed class VoiceCommandAction {

@@ -28,6 +28,7 @@ object M3uParser {
         var pendingGroup = ""
         var pendingId = ""
         var pendingSubtitle: String? = null
+        val pendingHeaders = linkedMapOf<String, String>()
 
         while (true) {
             if (result.size >= maxItems) break
@@ -58,8 +59,25 @@ object M3uParser {
                 if (extGroup.isNotEmpty() && pendingGroup.isBlank()) {
                     pendingGroup = extGroup
                 }
+            } else if (line.startsWith("#EXTVLCOPT:", ignoreCase = true)) {
+                val opt = line.substringAfter(':').trim()
+                when {
+                    opt.startsWith("http-user-agent=", ignoreCase = true) -> {
+                        val ua = opt.substringAfter('=').trim()
+                        if (ua.isNotEmpty()) pendingHeaders["User-Agent"] = ua
+                    }
+                    opt.startsWith("http-referrer=", ignoreCase = true) ||
+                        opt.startsWith("http-referer=", ignoreCase = true) -> {
+                        val ref = opt.substringAfter('=').trim()
+                        if (ref.isNotEmpty()) pendingHeaders["Referer"] = ref
+                    }
+                    opt.startsWith("http-origin=", ignoreCase = true) -> {
+                        val origin = opt.substringAfter('=').trim()
+                        if (origin.isNotEmpty()) pendingHeaders["Origin"] = origin
+                    }
+                }
             } else if (line.startsWith("#")) {
-                // Skip other metadata headers such as #EXTM3U, #EXTVLCOPT
+                // Skip other metadata headers such as #EXTM3U
                 continue
             } else if (
                 line.startsWith("http://", true) ||
@@ -90,7 +108,8 @@ object M3uParser {
                         mediaType = mediaType,
                         year = year,
                         subtitleUrl = pendingSubtitle,
-                        allowsDownload = allowsDownload
+                        allowsDownload = allowsDownload,
+                        httpHeaders = if (pendingHeaders.isEmpty()) emptyMap() else pendingHeaders.toMap()
                     )
                 )
                 pendingTitle = null
@@ -98,6 +117,7 @@ object M3uParser {
                 pendingGroup = ""
                 pendingId = ""
                 pendingSubtitle = null
+                pendingHeaders.clear()
             }
         }
         return result

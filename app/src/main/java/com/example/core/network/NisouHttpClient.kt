@@ -48,6 +48,9 @@ fun interface DnsLookupBackend {
 object NisouHttpClient {
     const val DEFAULT_USER_AGENT = "NISOU4K/1.0 (Android; SmartEntertainment)"
     const val PLAYER_FALLBACK_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
+    const val PLAYER_ALT_USER_AGENT = "IPTVSmartersPlayer"
+    const val PLAYER_TIVIMATE_USER_AGENT = "TiviMate/4.7.0"
+    const val PLAYER_FFMPEG_USER_AGENT = "Lavf/60.3.100"
 
     private val dnsCache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
     private const val DNS_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -68,7 +71,8 @@ object NisouHttpClient {
         readTimeoutSeconds: Int? = null,
         userAgentOverride: String? = null,
         forceHttp11: Boolean = false,
-        disableGzip: Boolean = false
+        disableGzip: Boolean = false,
+        allowHttpToHttpsRedirect: Boolean = false
     ): OkHttpClient {
         val safeConnect = timeoutSeconds.coerceIn(5, 45).toLong()
         val safeRead = (readTimeoutSeconds ?: timeoutSeconds).coerceIn(5, 90).toLong()
@@ -87,7 +91,29 @@ object NisouHttpClient {
                 if (disableGzip) {
                     reqBuilder.header("Accept-Encoding", "identity")
                 }
-                chain.proceed(reqBuilder.build())
+                val initialReq = reqBuilder.build()
+                var response = chain.proceed(initialReq)
+                if (allowHttpToHttpsRedirect) {
+                    var hops = 0
+                    var currentReq = initialReq
+                    while (hops < 3 && isRedirectCode(response.code)) {
+                        val location = response.header("Location")?.trim() ?: break
+                        val target = currentReq.url.resolve(location) ?: break
+                        // Upgrade-only redirect: allow explicit server HTTP -> HTTPS load balancers,
+                        // never allow HTTPS -> HTTP downgrade.
+                        if (currentReq.url.scheme.equals("http", true) &&
+                            target.scheme.equals("https", true)
+                        ) {
+                            response.close()
+                            currentReq = currentReq.newBuilder().url(target).build()
+                            response = chain.proceed(currentReq)
+                            hops++
+                        } else {
+                            break
+                        }
+                    }
+                }
+                response
             }
         if (forceHttp11) {
             builder.protocols(listOf(okhttp3.Protocol.HTTP_1_1))
@@ -137,6 +163,111 @@ object NisouHttpClient {
     fun parseRetryAfterSeconds(response: okhttp3.Response): Int? {
         val raw = response.header("Retry-After")?.trim() ?: return null
         return raw.toIntOrNull()?.coerceIn(1, 5)
+    }
+
+    private fun isRedirectCode(code: Int): Boolean =
+        code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+
+    private val XTREAM_LIVE_URL_REGEX = Regex("""^(https?://[^/]+)/live/([^/]+)/([^/]+)/([^/?#]+?)(?:\.(m3u8|ts))?(\?.*)?$""", RegexOption.IGNORE_CASE)
+    private val XTREAM_ROOT_LIVE_REGEX = Regex("""^(https?://[^/]+)/([^/]+)/([^/]+)/(\d+)(?:\.(m3u8|ts))?(\?.*)?$""", RegexOption.IGNORE_CASE)
+    private val RESERVED_XTREAM_PREFIXES = setOf("live", "movie", "movies", "series", "timeshift", "play", "portal.php", "server", "stalker_portal", "get.php", "player_api.php", "xmltv.php")
+
+    /**
+     * Returns a temporary alternate container URL (.m3u8 <-> .ts) ONLY for Xtream live streams
+     * when a provider rejects the primary container (e.g., HTTP 456/403/406). Never mutates saved data.
+     */
+    fun alternateXtreamLiveUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        val match = XTREAM_LIVE_URL_REGEX.matchEntire(trimmed) ?: return null
+        val base = match.groupValues[1]
+        val user = match.groupValues[2]
+        val pass = match.groupValues[3]
+        val id = match.groupValues[4]
+        val ext = match.groupValues[5].lowercase()
+        val query = match.groupValues[6]
+        val altExt = if (ext == "ts") "m3u8" else "ts"
+        return "$base/live/$user/$pass/$id.$altExt$query"
+    }
+
+    /**
+     * Builds an ordered list of temporary playback URLs for Xtream-shaped live streams:
+     * /live/user/pass/id.m3u8, /live/user/pass/id.ts, /user/pass/id.ts, /user/pass/id.
+     * Non-Xtream URLs are returned untouched. Never mutates saved subscriptions or DB.
+     */
+    fun buildLiveStreamCandidates(
+        rawUrl: String,
+        preferredFormat: com.example.core.model.StreamFormatPreference = com.example.core.model.StreamFormatPreference.AUTO
+    ): List<Pair<String, String>> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val liveMatch = XTREAM_LIVE_URL_REGEX.matchEntire(trimmed)
+        val rootMatch = if (liveMatch == null) {
+            XTREAM_ROOT_LIVE_REGEX.matchEntire(trimmed)?.takeIf {
+                it.groupValues[2].lowercase() !in RESERVED_XTREAM_PREFIXES
+            }
+        } else null
+
+        val m = liveMatch ?: rootMatch ?: return listOf(
+            trimmed to if (trimmed.substringBefore('?').endsWith(".ts", true)) "TS" else "HLS"
+        )
+
+        val base = m.groupValues[1]
+        val user = m.groupValues[2]
+        val pass = m.groupValues[3]
+        val id = m.groupValues[4]
+        val query = m.groupValues[6]
+
+        val liveHls = "$base/live/$user/$pass/$id.m3u8$query" to "HLS"
+        val liveTs = "$base/live/$user/$pass/$id.ts$query" to "TS"
+        val rootTs = "$base/$user/$pass/$id.ts$query" to "Root-TS"
+        val rootRaw = "$base/$user/$pass/$id$query" to "Direct"
+        val origTag = if (trimmed.substringBefore('?').endsWith(".ts", true)) "TS" else "HLS"
+
+        val ordered = when (preferredFormat) {
+            com.example.core.model.StreamFormatPreference.TS -> listOf(liveTs, rootTs, rootRaw, liveHls)
+            com.example.core.model.StreamFormatPreference.HLS -> listOf(liveHls, liveTs, rootTs, rootRaw)
+            com.example.core.model.StreamFormatPreference.AUTO -> listOf(trimmed to origTag, liveTs, rootTs, rootRaw, liveHls)
+        }
+        return ordered.distinctBy { it.first }
+    }
+
+    /**
+     * Extracts Xtream server base + username + password from an active stream URL (or /live/, /movie/, /series/)
+     * solely to run a read-only player_api.php diagnostic check on HTTP 456/458/403.
+     */
+    fun extractXtreamAccountFromStreamUrl(rawUrl: String): ParsedXtreamUrl? {
+        val trimmed = rawUrl.trim()
+        XTREAM_LIVE_URL_REGEX.matchEntire(trimmed)?.let { m ->
+            return ParsedXtreamUrl(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+        }
+        val vodOrSeries = Regex("""^(https?://[^/]+)/(?:movie|series)/([^/]+)/([^/]+)/[^/?#]+""", RegexOption.IGNORE_CASE)
+            .find(trimmed)
+        if (vodOrSeries != null) {
+            return ParsedXtreamUrl(vodOrSeries.groupValues[1], vodOrSeries.groupValues[2], vodOrSeries.groupValues[3])
+        }
+        XTREAM_ROOT_LIVE_REGEX.matchEntire(trimmed)?.takeIf {
+            it.groupValues[2].lowercase() !in RESERVED_XTREAM_PREFIXES
+        }?.let { m ->
+            return ParsedXtreamUrl(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+        }
+        return null
+    }
+
+    /**
+     * Returns a compact, safe diagnostic summary of non-sensitive HTTP response headers.
+     * Never exposes Set-Cookie, Authorization, or query tokens.
+     */
+    fun redactHeadersSummary(headers: Map<String, List<String>>): String? {
+        val allowed = setOf("server", "content-type", "cf-ray", "x-cache", "retry-after", "x-powered-by")
+        val parts = headers.entries
+            .filter { it.key.lowercase() in allowed }
+            .mapNotNull { (k, vals) ->
+                val v = vals.firstOrNull()?.trim()?.take(48).orEmpty()
+                if (v.isNotEmpty()) "$k: $v" else null
+            }
+            .take(4)
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
     /**
@@ -366,10 +497,14 @@ object NisouHttpClient {
             }
 
             val dohEndpoint = resolveDohEndpoint(config)
+            var sawNxDomain = false
             if (dohEndpoint != null) {
                 val resolved = mutableListOf<InetAddress>()
-                resolved += queryDoh(dohEndpoint, hostname, "A")
-                resolved += queryDoh(dohEndpoint, hostname, "AAAA")
+                val aRes = queryDoh(dohEndpoint, hostname, "A")
+                val aaaaRes = queryDoh(dohEndpoint, hostname, "AAAA")
+                resolved += aRes.first
+                resolved += aaaaRes.first
+                sawNxDomain = aRes.second || aaaaRes.second
                 if (resolved.isNotEmpty()) {
                     dnsCache[cacheKey] = System.currentTimeMillis() to resolved
                     return resolved
@@ -377,7 +512,12 @@ object NisouHttpClient {
             }
 
             if (!fallbackToSystem) {
-                throw UnknownHostException("Unable to resolve host \"$hostname\" via ${resolverLabel(config)}.")
+                val msg = if (sawNxDomain) {
+                    "Domain does not exist in global DNS (NXDOMAIN): \"$hostname\" via ${resolverLabel(config)}."
+                } else {
+                    "Unable to resolve host \"$hostname\" via ${resolverLabel(config)}."
+                }
+                throw UnknownHostException(msg)
             }
 
             return try {
@@ -387,7 +527,12 @@ object NisouHttpClient {
                 }
                 sys
             } catch (_: UnknownHostException) {
-                throw UnknownHostException("Unable to resolve host \"$hostname\" via ${resolverLabel(config)} or System DNS.")
+                val msg = if (sawNxDomain) {
+                    "Domain does not exist in global DNS (NXDOMAIN): \"$hostname\" via ${resolverLabel(config)} or System DNS."
+                } else {
+                    "Unable to resolve host \"$hostname\" via ${resolverLabel(config)} or System DNS."
+                }
+                throw UnknownHostException(msg)
             }
         }
 
@@ -401,7 +546,7 @@ object NisouHttpClient {
             else -> if (value.startsWith("https://", true)) value.trimEnd('/') else null
         }
 
-        private fun queryDoh(endpoint: String, hostname: String, type: String): List<InetAddress> {
+        private fun queryDoh(endpoint: String, hostname: String, type: String): Pair<List<InetAddress>, Boolean> {
             return runCatching {
                 val encodedName = URLEncoder.encode(hostname, "UTF-8")
                 val sep = if ('?' in endpoint) "&" else "?"
@@ -412,9 +557,11 @@ object NisouHttpClient {
                     .get()
                     .build()
                 bootstrapDohClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return emptyList()
-                    val body = resp.body?.string() ?: return emptyList()
-                    val answers = JSONObject(body).optJSONArray("Answer") ?: return emptyList()
+                    if (!resp.isSuccessful) return emptyList<InetAddress>() to false
+                    val body = resp.body?.string() ?: return emptyList<InetAddress>() to false
+                    val root = JSONObject(body)
+                    val dnsStatus = root.optInt("Status", 0)
+                    val answers = root.optJSONArray("Answer") ?: return emptyList<InetAddress>() to (dnsStatus == 3)
                     val out = mutableListOf<InetAddress>()
                     val expectedType = if (type == "A") 1 else 28
                     for (i in 0 until answers.length()) {
@@ -426,9 +573,9 @@ object NisouHttpClient {
                             }
                         }
                     }
-                    out
+                    out to (dnsStatus == 3 && out.isEmpty())
                 }
-            }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList<InetAddress>() to false)
         }
     }
 

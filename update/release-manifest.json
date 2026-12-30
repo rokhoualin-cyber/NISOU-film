@@ -1,0 +1,11 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0",
+  "apkUrl": "",
+  "sizeBytes": 0,
+  "sha256": "",
+  "minSupportedVersionCode": 1,
+  "mandatory": false,
+  "publishedAt": "2026-12-30T00:00:00Z",
+  "releaseNotes": "Initial release baseline. Publish a signed APK release to GitHub Releases and fill apkUrl, sizeBytes, and sha256 to trigger automatic client updates."
+}

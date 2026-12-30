@@ -48,6 +48,12 @@ sealed class IptvError(
         "Wait 30–60 seconds before testing or refreshing again.",
         retryAfterSec = retryAfterSec
     )
+    class StreamRejected456(detail: String? = null, statusCode: Int = 456) : IptvError(
+        "HTTP_$statusCode",
+        detail ?: "Stream rejected by IPTV panel (HTTP $statusCode).",
+        "Common when the account hit max simultaneous connections, the session/IP is locked, or the panel rejected the player User-Agent/stream format. Close other active screens, wait a moment, and retry.",
+        httpStatusCode = statusCode
+    )
     class ProviderBlockedOrRateLimited512(
         detail: String? = null,
         retryAfterSec: Int? = null
