@@ -477,15 +477,19 @@ class SubscriptionRepository(
             timeoutSeconds = settings.connectionTimeoutSec,
             customDnsHost = settings.effectiveDnsConfig
         )
-        XtreamClient(client).fetchSeriesInfo(
-            subscriptionId = summary.id,
-            rawServerUrl = summary.serverUrl,
-            rawUsername = summary.username,
-            rawPassword = summary.password,
-            seriesId = seriesId,
-            seriesTitle = seriesItem.title,
-            fallbackPoster = seriesItem.logoUrl
-        )
+        try {
+            XtreamClient(client).fetchSeriesInfo(
+                subscriptionId = summary.id,
+                rawServerUrl = summary.serverUrl,
+                rawUsername = summary.username,
+                rawPassword = summary.password,
+                seriesId = seriesId,
+                seriesTitle = seriesItem.title,
+                fallbackPoster = seriesItem.logoUrl
+            )
+        } finally {
+            closeTransientClient(client)
+        }
     }
 
     /**
@@ -514,11 +518,15 @@ class SubscriptionRepository(
             customDnsHost = settings.effectiveDnsConfig,
             forceHttp11 = true
         )
-        runCatching {
-            com.example.core.network.XtreamClient(client)
-                .fetchAccountDiagnostics(parsed.serverBaseUrl, user, pass)
-                .first
-        }.getOrNull()
+        try {
+            runCatching {
+                com.example.core.network.XtreamClient(client)
+                    .fetchAccountDiagnostics(parsed.serverBaseUrl, user, pass)
+                    .first
+            }.getOrNull()
+        } finally {
+            closeTransientClient(client)
+        }
     }
 
     /**
@@ -535,9 +543,13 @@ class SubscriptionRepository(
             customDnsHost = settings.effectiveDnsConfig,
             forceHttp11 = true
         )
-        runCatching {
-            StalkerClient(client).resolvePlayableStreamUrl(summary.serverUrl, summary.macAddress, item.streamUrl)
-        }.getOrNull() ?: item.streamUrl
+        try {
+            runCatching {
+                StalkerClient(client).resolvePlayableStreamUrl(summary.serverUrl, summary.macAddress, item.streamUrl)
+            }.getOrNull() ?: item.streamUrl
+        } finally {
+            closeTransientClient(client)
+        }
     }
 
     /**
@@ -577,6 +589,7 @@ class SubscriptionRepository(
             disableGzip = true
         )
 
+        try {
         val (items, error) = when (summary.type) {
             ProtocolType.XTREAM -> {
                 val xtream = XtreamClient(client)
@@ -638,6 +651,9 @@ class SubscriptionRepository(
             )
         )
         items.size to null
+        } finally {
+            listOf(client, playlistClient, fallbackPlaylistClient).forEach { closeTransientClient(it) }
+        }
     }
 
     private fun parseXtreamGetPhp(rawUrl: String): com.example.core.network.ParsedXtreamUrl? {
