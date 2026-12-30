@@ -351,6 +351,7 @@ class SubscriptionRepository(
             disableGzip = true
         )
         val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+        try {
         var fatalError: IptvError? = null
         var partialError: IptvError? = null
 
@@ -453,6 +454,10 @@ class SubscriptionRepository(
                 )
             )
             CatalogSyncResult(liveCount, movieCount, seriesCount, partialError)
+        }
+        } finally {
+            // Catalog clients are single-sync resources; don't retain idle pools after sync.
+            listOf(client, playlistClient, fallbackPlaylistClient).forEach { closeTransientClient(it) }
         }
     }
 
