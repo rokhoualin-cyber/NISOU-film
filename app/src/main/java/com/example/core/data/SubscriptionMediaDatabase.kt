@@ -54,6 +54,16 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaItemEntity?
 
+    /**
+     * Ordered catalog slice for channel zapping / next-episode navigation.
+     * `rowid` preserves the provider playlist order because inserts use IGNORE (no row replacement).
+     */
+    @Query("SELECT * FROM media_items WHERE mediaType = :mediaType ORDER BY rowid ASC LIMIT :limit")
+    suspend fun queueByMediaType(mediaType: String, limit: Int): List<MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE sectionTag = :section AND mediaType = :mediaType ORDER BY rowid ASC LIMIT :limit")
+    suspend fun queueBySectionAndType(section: String, mediaType: String, limit: Int): List<MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE sectionTag = :section ORDER BY isFavorite DESC, title ASC")
     fun pagingBySection(section: String): PagingSource<Int, MediaItemEntity>
 

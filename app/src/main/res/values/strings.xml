@@ -67,6 +67,8 @@
     <string name="player_volume">Volume</string>
     <string name="player_brightness">Brightness</string>
     <string name="player_fullscreen">Fullscreen</string>
+    <string name="player_previous">Previous</string>
+    <string name="player_next">Next</string>
     <string name="player_retry_stream">Retry Stream</string>
     <string name="player_error_456_hint">The IPTV server rejected this stream (HTTP 456/458). This usually happens when max simultaneous connections are reached, the session is active on another device, or a VPN/IP/format block is active. Both OkHttp and Native HttpURLConnection engines (VLC / Smarters / TiviMate / FFmpeg + HLS / TS / Direct) were tried automatically.</string>
     <string name="player_error_max_conn">Your account reached its maximum simultaneous connections! Close the stream on other devices and wait 1–2 minutes before retrying.</string>

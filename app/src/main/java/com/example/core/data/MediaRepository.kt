@@ -135,6 +135,26 @@ class MediaRepository(private val dbManager: SubscriptionDatabaseManager) {
         dbManager.databaseFor(subscriptionId).mediaItemDao().getById(itemId)?.toUi(subscriptionId)
     }
 
+    /**
+     * Loads the playback queue for the current section (channel zapping for LIVE, next/previous
+     * title for VOD) in the original provider order, bounded to keep memory flat on TV boxes.
+     */
+    suspend fun queueForItem(subscriptionId: Long, item: MediaItemUi, section: AppSection): List<MediaItemUi> =
+        withContext(Dispatchers.IO) {
+            val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+            val limit = if (item.mediaType == MediaType.LIVE) 8000 else 3000
+            val filter = section.catalogFilter
+            val entities = when {
+                item.mediaType == MediaType.LIVE -> dao.queueByMediaType(MediaType.LIVE.name, limit)
+                !filter.isNullOrBlank() && filter != "MOVIES" && filter != "SERIES" -> {
+                    val bySection = dao.queueBySectionAndType(filter, item.mediaType.name, limit)
+                    if (bySection.isNotEmpty()) bySection else dao.queueByMediaType(item.mediaType.name, limit)
+                }
+                else -> dao.queueByMediaType(item.mediaType.name, limit)
+            }
+            entities.map { it.toUi(subscriptionId) }
+        }
+
     suspend fun clearActiveCatalog(subscriptionId: Long) = withContext(Dispatchers.IO) {
         dbManager.databaseFor(subscriptionId).mediaItemDao().clearAll()
     }

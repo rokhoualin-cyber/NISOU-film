@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,8 +70,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,10 +121,15 @@ fun PlayerScreen(
     settings: UserSettings,
     onClose: () -> Unit,
     onToggleFavorite: (MediaItemUi) -> Unit,
-    onPersistProgress: (positionMs: Long, durationMs: Long) -> Unit,
+    onPersistProgress: (MediaItemUi, positionMs: Long, durationMs: Long) -> Unit,
     onRequestPip: () -> Unit,
     onDiagnoseAccount: (suspend (MediaItemUi) -> XtreamAccountDiagnostics?)? = null,
-    onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null
+    onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null,
+    hasPrevious: Boolean = false,
+    hasNext: Boolean = false,
+    onPrevious: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null,
+    queuePositionLabel: String? = null
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) {
@@ -129,22 +138,33 @@ fun PlayerScreen(
     val maxVolume = remember(audioManager) {
         audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     }
+    val activity = context as? Activity
+    val originalBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness ?: -1f
+    }
 
-    val controller = remember(
-        item.id,
-        settings.qualityPreference,
-        settings.connectionTimeoutSec,
-        settings.dnsMode,
-        settings.effectiveDnsConfig,
-        settings.streamFormatPreference,
-        settings.playerUserAgentPreset
-    ) {
+    // Latest queue callbacks without recreating the controller on every recomposition.
+    val latestHasNext by rememberUpdatedState(hasNext)
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestMediaType by rememberUpdatedState(item.mediaType)
+
+    // One controller per player session; channel/episode switches reuse the same ExoPlayer instance
+    // and release the previous stream inside load(), preventing overlapping players.
+    val controller = remember {
         NisouPlayerController(
             context = context,
             settings = settings,
-            onProgressPersist = onPersistProgress,
+            onProgressPersist = { playedItem, pos, dur ->
+                onPersistProgress(playedItem, pos, dur)
+            },
             onDiagnoseAccount = onDiagnoseAccount,
-            onResolveStreamUrl = onResolveStreamUrl
+            onResolveStreamUrl = onResolveStreamUrl,
+            onPlaybackEnded = {
+                // Binge-friendly: advance only between series episodes; movies/live never auto-zap.
+                if (latestMediaType == MediaType.SERIES && latestHasNext && latestOnNext != null) {
+                    latestOnNext?.invoke()
+                }
+            }
         )
     }
 
@@ -168,55 +188,190 @@ fun PlayerScreen(
     }
     var brightnessFraction by remember { mutableFloatStateOf(0.75f) }
     var showSliders by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
 
-    val focusRequester = remember { FocusRequester() }
+    val rootFocus = remember { FocusRequester() }
+    val playPauseFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    var wasInError by remember { mutableStateOf(false) }
 
-    LaunchedEffect(item.id) {
-        controller.load(item)
-        focusRequester.requestFocus()
+    fun wakeControls() {
+        controlsVisible = true
+        interactionTick++
     }
 
-    LaunchedEffect(controlsVisible, playbackState, activeTrackDialog) {
-        if (controlsVisible && activeTrackDialog == null && playbackState is PlaybackUiState.Ready &&
-            (playbackState as PlaybackUiState.Ready).isPlaying
-        ) {
-            delay(5000L)
+    val goPrevious: () -> Unit = {
+        if (hasPrevious && onPrevious != null) {
+            onPrevious.invoke()
+            controlsVisible = true
+            interactionTick++
+        }
+    }
+    val goNext: () -> Unit = {
+        if (hasNext && onNext != null) {
+            onNext.invoke()
+            controlsVisible = true
+            interactionTick++
+        }
+    }
+
+    LaunchedEffect(item.id) {
+        controlsVisible = true
+        activeTrackDialog = null
+        showSliders = false
+        controller.load(item)
+        delay(60L)
+        runCatching { rootFocus.requestFocus() }
+    }
+
+    LaunchedEffect(controlsVisible, playbackState, activeTrackDialog, interactionTick) {
+        val readyPlaying = (playbackState as? PlaybackUiState.Ready)?.isPlaying == true
+        if (controlsVisible && activeTrackDialog == null && readyPlaying) {
+            delay(6000L)
             controlsVisible = false
         }
     }
 
+    LaunchedEffect(controlsVisible) {
+        if (!controlsVisible) {
+            runCatching { rootFocus.requestFocus() }
+        }
+    }
+
+    // Keep the display awake only while video is actively playing (live TV / movies).
+    val isActivelyPlaying = (playbackState as? PlaybackUiState.Ready)?.isPlaying == true
+    DisposableEffect(isActivelyPlaying) {
+        val window = activity?.window
+        if (isActivelyPlaying && window != null) {
+            runCatching { window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        }
+        onDispose {
+            if (window != null) {
+                runCatching { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            }
+        }
+    }
+
+    LaunchedEffect(playbackState is PlaybackUiState.Error) {
+        val inError = playbackState is PlaybackUiState.Error
+        if (inError) {
+            wasInError = true
+            delay(80L)
+            runCatching { retryFocus.requestFocus() }
+        } else if (wasInError) {
+            wasInError = false
+            delay(80L)
+            runCatching { rootFocus.requestFocus() }
+        }
+    }
+
     DisposableEffect(controller) {
-        onDispose { controller.release() }
+        onDispose {
+            controller.release()
+            // Restore the system-managed window brightness when leaving the player.
+            runCatching {
+                val act = context as? Activity
+                act?.window?.let { win ->
+                    win.attributes = win.attributes.apply { screenBrightness = originalBrightness }
+                }
+            }
+        }
     }
 
     BackHandler { onClose() }
+
+    fun retryCurrent() {
+        if (item.mediaType == MediaType.LIVE) {
+            controller.retryWithOverride(overrideFormat, overrideUa)
+        } else {
+            controller.retry()
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .focusRequester(focusRequester)
+            .focusRequester(rootFocus)
             .focusable()
             .onKeyEvent { event ->
                 if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                    val inError = playbackState is PlaybackUiState.Error
                     when (event.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                            controlsVisible = true
-                            controller.togglePlayPause()
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            when {
+                                inError -> retryCurrent()
+                                !controlsVisible -> wakeControls()
+                                else -> {
+                                    controller.togglePlayPause()
+                                    wakeControls()
+                                }
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        KeyEvent.KEYCODE_MEDIA_PLAY,
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            if (!inError) {
+                                controller.togglePlayPause()
+                                wakeControls()
+                            }
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            controlsVisible = true
-                            controller.seekBy(-10_000L)
+                            if (!inError && controlsVisible) {
+                                if (item.mediaType == MediaType.LIVE) goPrevious() else controller.seekBy(-10_000L)
+                                wakeControls()
+                            } else if (!inError) {
+                                wakeControls()
+                            }
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            controlsVisible = true
-                            controller.seekBy(10_000L)
+                            if (!inError && controlsVisible) {
+                                if (item.mediaType == MediaType.LIVE) goNext() else controller.seekBy(10_000L)
+                                wakeControls()
+                            } else if (!inError) {
+                                wakeControls()
+                            }
                             true
                         }
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            controlsVisible = !controlsVisible
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (!inError) {
+                                if (controlsVisible) {
+                                    runCatching { playPauseFocus.requestFocus() }
+                                } else {
+                                    wakeControls()
+                                }
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (!inError) {
+                                if (controlsVisible) controlsVisible = false else wakeControls()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                            if (!inError) goNext()
+                            true
+                        }
+                        KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                            if (!inError) goPrevious()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (!inError) {
+                                controller.seekBy(30_000L)
+                                wakeControls()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            if (!inError) {
+                                controller.seekBy(-30_000L)
+                                wakeControls()
+                            }
                             true
                         }
                         KeyEvent.KEYCODE_BACK -> {
@@ -227,7 +382,9 @@ fun PlayerScreen(
                     }
                 } else false
             }
-            .clickable { controlsVisible = !controlsVisible }
+            .clickable {
+                if (controlsVisible) controlsVisible = false else wakeControls()
+            }
             .testTag("player_root")
     ) {
         AndroidView(
@@ -251,7 +408,9 @@ fun PlayerScreen(
                 }
             },
             update = { view ->
-                view.player = controller.exoPlayer
+                if (view.player !== controller.exoPlayer) {
+                    view.player = controller.exoPlayer
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -500,15 +659,11 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
-                                onClick = {
-                                    if (item.mediaType == MediaType.LIVE) {
-                                        controller.retryWithOverride(overrideFormat, overrideUa)
-                                    } else {
-                                        controller.retry()
-                                    }
-                                },
+                                onClick = { retryCurrent() },
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = ObsidianVoid),
-                                modifier = Modifier.testTag("player_retry_button")
+                                modifier = Modifier
+                                    .focusRequester(retryFocus)
+                                    .testTag("player_retry_button")
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -590,6 +745,14 @@ fun PlayerScreen(
                                     )
                                 }
                             }
+                            if (!queuePositionLabel.isNullOrBlank()) {
+                                Text(
+                                    text = queuePositionLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = GoldPrimary.copy(alpha = 0.92f),
+                                    maxLines = 1
+                                )
+                            }
                             if (item.category.isNotBlank()) {
                                 Text(
                                     text = item.category,
@@ -598,6 +761,24 @@ fun PlayerScreen(
                                     maxLines = 1
                                 )
                             }
+                        }
+                    }
+                    if (hasPrevious && onPrevious != null) {
+                        IconButton(onClick = goPrevious, modifier = Modifier.testTag("player_previous_button")) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = stringResource(R.string.player_previous),
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    if (hasNext && onNext != null) {
+                        IconButton(onClick = goNext, modifier = Modifier.testTag("player_next_button")) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = stringResource(R.string.player_next),
+                                tint = Color.White
+                            )
                         }
                     }
                     IconButton(onClick = { onToggleFavorite(item) }) {
@@ -657,9 +838,13 @@ fun PlayerScreen(
                                 value = brightnessFraction,
                                 onValueChange = { frac ->
                                     brightnessFraction = frac
-                                    val act = context as? Activity
-                                    act?.window?.attributes = act?.window?.attributes?.apply {
-                                        screenBrightness = frac.coerceIn(0.05f, 1.0f)
+                                    runCatching {
+                                        val act = context as? Activity
+                                        act?.window?.let { win ->
+                                            win.attributes = win.attributes.apply {
+                                                screenBrightness = frac.coerceIn(0.05f, 1.0f)
+                                            }
+                                        }
                                     }
                                 },
                                 colors = SliderDefaults.colors(thumbColor = GoldPrimary, activeTrackColor = GoldPrimary)
@@ -668,7 +853,7 @@ fun PlayerScreen(
                     }
                 }
 
-                // Center Play/Pause + Seek
+                // Center Play/Pause + Seek / Channel Zapping
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -683,14 +868,27 @@ fun PlayerScreen(
                         ) {
                             Icon(Icons.Rounded.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
+                    } else if (hasPrevious && onPrevious != null) {
+                        IconButton(
+                            onClick = goPrevious,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.player_previous), tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
                     }
                     val isPlaying = (playbackState as? PlaybackUiState.Ready)?.isPlaying == true
                     IconButton(
-                        onClick = { controller.togglePlayPause() },
+                        onClick = {
+                            controller.togglePlayPause()
+                            wakeControls()
+                        },
                         modifier = Modifier
                             .size(64.dp)
                             .clip(CircleShape)
                             .background(GoldPrimary)
+                            .focusRequester(playPauseFocus)
                             .testTag("player_play_pause_button")
                     ) {
                         Icon(
@@ -709,10 +907,19 @@ fun PlayerScreen(
                         ) {
                             Icon(Icons.Rounded.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
+                    } else if (hasNext && onNext != null) {
+                        IconButton(
+                            onClick = goNext,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next), tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
                     }
                 }
 
-                // Bottom Bar: Seekbar + Track Pickers
+                // Bottom Bar: Seekbar + Track Pickers + Queue controls
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -740,20 +947,34 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (hasPrevious && onPrevious != null) {
+                            TextButton(onClick = goPrevious, modifier = Modifier.testTag("player_previous_text")) {
+                                Icon(Icons.Rounded.SkipPrevious, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.player_previous), color = Color.White, maxLines = 1)
+                            }
+                        }
                         TextButton(onClick = { activeTrackDialog = "AUDIO" }) {
                             Icon(Icons.Rounded.Audiotrack, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.player_audio_track), color = Color.White)
+                            Text(stringResource(R.string.player_audio_track), color = Color.White, maxLines = 1)
                         }
                         TextButton(onClick = { activeTrackDialog = "SUBS" }) {
                             Icon(Icons.Rounded.Subtitles, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.player_subtitles), color = Color.White)
+                            Text(stringResource(R.string.player_subtitles), color = Color.White, maxLines = 1)
                         }
                         TextButton(onClick = { activeTrackDialog = "QUALITY" }) {
                             Icon(Icons.Rounded.HighQuality, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.player_quality), color = Color.White)
+                            Text(stringResource(R.string.player_quality), color = Color.White, maxLines = 1)
+                        }
+                        if (hasNext && onNext != null) {
+                            TextButton(onClick = goNext, modifier = Modifier.testTag("player_next_text")) {
+                                Icon(Icons.Rounded.SkipNext, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.player_next), color = Color.White, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -781,37 +1002,43 @@ fun PlayerScreen(
             )
         }
         AlertDialog(
-            onDismissRequest = { activeTrackDialog = null },
-            containerColor = ObsidianSurface,
-            title = { Text(title, color = Color.White) },
+            onDismissRequest = {
+                activeTrackDialog = null
+                runCatching { rootFocus.requestFocus() }
+            },
+            title = { Text(title, color = GoldPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    options.forEach { option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (option.isSelected) GoldPrimary.copy(alpha = 0.2f) else Color.Transparent
-                                )
-                                .clickable {
-                                    onSelect(option)
-                                    activeTrackDialog = null
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.forEach { opt ->
+                        TextButton(
+                            onClick = {
+                                onSelect(opt)
+                                activeTrackDialog = null
+                                runCatching { rootFocus.requestFocus() }
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = option.label,
-                                color = if (option.isSelected) GoldPrimary else Color.White,
-                                style = MaterialTheme.typography.bodyLarge
+                                text = (if (opt.isSelected) "● " else "○ ") + opt.label,
+                                color = if (opt.isSelected) GoldPrimary else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { activeTrackDialog = null }) {
+                TextButton(onClick = {
+                    activeTrackDialog = null
+                    runCatching { rootFocus.requestFocus() }
+                }) {
                     Text(stringResource(R.string.action_cancel), color = GoldPrimary)
                 }
             }

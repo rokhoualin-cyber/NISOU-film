@@ -75,7 +75,7 @@ fun SeriesDetailDialog(
     seriesInfo: SeriesInfoResult?,
     isLoading: Boolean,
     errorMessage: String?,
-    onPlayEpisode: (MediaItemUi) -> Unit,
+    onPlayEpisode: (MediaItemUi, List<MediaItemUi>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val seasonNumbers = remember(seriesInfo) {
@@ -247,7 +247,7 @@ fun SeriesDetailDialog(
                             Button(
                                 onClick = {
                                     onDismiss()
-                                    onPlayEpisode(seriesItem)
+                                    onPlayEpisode(seriesItem, emptyList())
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = RoyalMidnight),
                                 shape = RoundedCornerShape(999.dp)
@@ -319,7 +319,7 @@ fun SeriesDetailDialog(
                                 .tvFocusRing(RoundedCornerShape(16.dp))
                                 .clickable {
                                     onDismiss()
-                                    onPlayEpisode(ep.mediaItem)
+                                    onPlayEpisode(ep.mediaItem, episodes.map { it.mediaItem })
                                 }
                                 .padding(10.dp)
                                 .testTag("series_episode_${ep.seasonNumber}_${ep.episodeNumber}"),

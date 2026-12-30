@@ -258,15 +258,28 @@ object NisouHttpClient {
      * Returns a compact, safe diagnostic summary of non-sensitive HTTP response headers.
      * Never exposes Set-Cookie, Authorization, or query tokens.
      */
-    fun redactHeadersSummary(headers: Map<String, List<String>>): String? {
+    fun redactHeadersSummary(headers: Map<String, List<String>>): String? =
+        redactHeadersSummarySafe(headers)
+
+    /**
+     * Null-safe variant used by the ExoPlayer error path. Media3 exposes the raw header map of
+     * [androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException] which contains the
+     * HTTP status line under a `null` key (e.g. `null -> ["HTTP/1.1 200 OK"]`). Reading the map as
+     * `Map<*, *>` guarantees the null key never reaches a non-null Kotlin `String` method.
+     */
+    fun redactHeadersSummarySafe(headers: Map<*, *>?): String? {
+        if (headers.isNullOrEmpty()) return null
         val allowed = setOf("server", "content-type", "cf-ray", "x-cache", "retry-after", "x-powered-by")
-        val parts = headers.entries
-            .filter { it.key.lowercase() in allowed }
-            .mapNotNull { (k, vals) ->
-                val v = vals.firstOrNull()?.trim()?.take(48).orEmpty()
-                if (v.isNotEmpty()) "$k: $v" else null
-            }
-            .take(4)
+        val parts = mutableListOf<String>()
+        for ((rawKeyObj, rawValueObj) in headers) {
+            val rawKey = rawKeyObj?.toString()?.trim().orEmpty()
+            if (rawKey.isEmpty()) continue
+            if (rawKey.lowercase(java.util.Locale.ROOT) !in allowed) continue
+            val values = rawValueObj as? List<*> ?: continue
+            val value = values.firstOrNull()?.toString()?.trim()?.take(48).orEmpty()
+            if (value.isNotEmpty()) parts.add("$rawKey: $value")
+            if (parts.size >= 4) break
+        }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 

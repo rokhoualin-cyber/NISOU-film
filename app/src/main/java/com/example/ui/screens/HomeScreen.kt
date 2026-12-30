@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -66,6 +67,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.model.AppSection
 import com.example.core.model.MediaItemUi
+import com.example.core.model.MediaType
 import com.example.core.model.SubscriptionStatus
 import com.example.core.model.SubscriptionSummary
 import com.example.ui.components.BroadcastChannelStrip
@@ -137,6 +139,11 @@ fun HomeScreen(
 
     val activeSlide = slides[slideIndex]
     val featuredItem = continueWatching.firstOrNull() ?: favorites.firstOrNull() ?: livePreview.firstOrNull()
+    val featuredResumeFraction = featuredItem?.let { item ->
+        if (item.mediaType != MediaType.LIVE && item.resumePositionMs > 2_000L && item.durationMs > 0L) {
+            (item.resumePositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+    } ?: 0f
 
     val editorialPortals = remember {
         listOf(
@@ -316,6 +323,19 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(0.88f)
                         )
 
+                        if (featuredResumeFraction > 0f) {
+                            LinearProgressIndicator(
+                                progress = { featuredResumeFraction },
+                                color = GoldPrimary,
+                                trackColor = SilverHairline.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth(0.62f)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .testTag("home_hero_resume_progress")
+                            )
+                        }
+
                         Spacer(Modifier.height(4.dp))
 
                         Row(
@@ -335,7 +355,12 @@ fun HomeScreen(
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(22.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.action_play), fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = stringResource(
+                                                if (featuredResumeFraction > 0f) R.string.action_resume else R.string.action_play
+                                            ),
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                                 activeSubscription == null -> {

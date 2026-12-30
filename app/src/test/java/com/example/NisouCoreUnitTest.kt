@@ -614,4 +614,24 @@ class NisouCoreUnitTest {
         assertFalse(summary.contains("Set-Cookie"))
         assertFalse(summary.contains("Authorization"))
     }
+
+    @Test
+    fun redactHeadersSummary_handlesNullStatusLineKeyFromMedia3HeadersWithoutCrashing() {
+        // Media3 HttpDataSource.InvalidResponseCodeException.headerFields is built from OkHttp
+        // headers and contains `null -> ["HTTP/1.1 456 ..."]` for the status line. Accessing it
+        // as Map<String, List<String>> crashed with NPE on every failed live channel.
+        val raw = hashMapOf<String, List<String>>(
+            "Server" to listOf("nginx/1.24"),
+            "Content-Type" to listOf("video/mp2t")
+        )
+        @Suppress("UNCHECKED_CAST")
+        (raw as MutableMap<String?, List<String>>)[null] = listOf("HTTP/1.1 456 Rejected")
+        @Suppress("UNCHECKED_CAST")
+        val withNullKey = raw as Map<String, List<String>>
+        val summary = NisouHttpClient.redactHeadersSummary(withNullKey)
+        assertNotNull(summary)
+        assertTrue(summary!!.contains("Server: nginx/1.24"))
+        assertTrue(summary.contains("Content-Type: video/mp2t"))
+        assertFalse(summary.contains("HTTP/1.1"))
+    }
 }

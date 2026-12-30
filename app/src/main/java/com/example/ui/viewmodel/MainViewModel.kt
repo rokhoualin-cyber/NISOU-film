@@ -76,6 +76,14 @@ class MainViewModel(
     private val _activePlayerItem = MutableStateFlow<MediaItemUi?>(null)
     val activePlayerItem: StateFlow<MediaItemUi?> = _activePlayerItem.asStateFlow()
 
+    private val _playQueue = MutableStateFlow<List<MediaItemUi>>(emptyList())
+    val playQueue: StateFlow<List<MediaItemUi>> = _playQueue.asStateFlow()
+
+    private val _playerQueueIndex = MutableStateFlow(-1)
+    val playerQueueIndex: StateFlow<Int> = _playerQueueIndex.asStateFlow()
+
+    private var queueLoadJob: kotlinx.coroutines.Job? = null
+
     private val _selectedSeries = MutableStateFlow<MediaItemUi?>(null)
     val selectedSeries: StateFlow<MediaItemUi?> = _selectedSeries.asStateFlow()
 
@@ -227,12 +235,74 @@ class MainViewModel(
         return false
     }
 
-    fun openPlayer(item: MediaItemUi) {
+    fun openPlayer(item: MediaItemUi, queue: List<MediaItemUi> = emptyList()) {
+        queueLoadJob?.cancel()
         _activePlayerItem.value = item
+        applyPlayQueue(queue, item.id)
+    }
+
+    /**
+     * Opens playback from a catalog section and asynchronously attaches the section queue so the
+     * player can zap to the previous/next channel or title without blocking the UI thread.
+     */
+    fun openPlayerFromCatalog(item: MediaItemUi, section: AppSection) {
+        openPlayer(item)
+        queueLoadJob?.cancel()
+        queueLoadJob = viewModelScope.launch {
+            val sectionSnapshot = section
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    container.mediaRepository.queueForItem(item.subscriptionId, item, sectionSnapshot)
+                }.getOrDefault(emptyList())
+            }
+            if (_activePlayerItem.value?.id == item.id && loaded.isNotEmpty()) {
+                applyPlayQueue(loaded, item.id)
+            }
+        }
+    }
+
+    fun openFromCatalog(item: MediaItemUi, section: AppSection) {
+        val isXtreamSeriesContainer =
+            item.mediaType == MediaType.SERIES &&
+                com.example.core.network.XtreamClient.extractSeriesIdFromUrl(item.streamUrl) != null
+        if (isXtreamSeriesContainer) {
+            openSeriesOrPlay(item)
+        } else {
+            openPlayerFromCatalog(item, section)
+        }
+    }
+
+    fun navigatePlayQueue(delta: Int) {
+        val queue = _playQueue.value
+        val nextIndex = _playerQueueIndex.value + delta
+        if (nextIndex !in queue.indices) return
+        _playerQueueIndex.value = nextIndex
+        _activePlayerItem.value = queue[nextIndex]
+    }
+
+    private fun applyPlayQueue(queue: List<MediaItemUi>, currentId: String) {
+        val deduped = queue.distinctBy { it.id }
+        val idx = deduped.indexOfFirst { it.id == currentId }
+        if (idx >= 0) {
+            _playQueue.value = deduped
+            _playerQueueIndex.value = idx
+        } else {
+            val current = _activePlayerItem.value
+            if (current != null) {
+                _playQueue.value = listOf(current)
+                _playerQueueIndex.value = 0
+            } else {
+                _playQueue.value = emptyList()
+                _playerQueueIndex.value = -1
+            }
+        }
     }
 
     fun closePlayer() {
+        queueLoadJob?.cancel()
         _activePlayerItem.value = null
+        _playQueue.value = emptyList()
+        _playerQueueIndex.value = -1
     }
 
     fun openSeriesOrPlay(item: MediaItemUi) {

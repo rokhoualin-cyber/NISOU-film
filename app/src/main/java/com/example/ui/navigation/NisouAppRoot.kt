@@ -113,6 +113,8 @@ fun NisouAppRoot(
     val activeSub by viewModel.activeSubscription.collectAsStateWithLifecycle()
     val currentSection by viewModel.currentSection.collectAsStateWithLifecycle()
     val activePlayerItem by viewModel.activePlayerItem.collectAsStateWithLifecycle()
+    val playQueue by viewModel.playQueue.collectAsStateWithLifecycle()
+    val playerQueueIndex by viewModel.playerQueueIndex.collectAsStateWithLifecycle()
     val selectedSeries by viewModel.selectedSeries.collectAsStateWithLifecycle()
     val seriesInfo by viewModel.seriesInfo.collectAsStateWithLifecycle()
     val isLoadingSeries by viewModel.isLoadingSeries.collectAsStateWithLifecycle()
@@ -192,15 +194,27 @@ fun NisouAppRoot(
 
     // Fullscreen Video Player takes over cleanly when active
     activePlayerItem?.let { item ->
+        val queueHasPrevious = playerQueueIndex > 0 && playQueue.size > 1
+        val queueHasNext = playerQueueIndex in 0 until playQueue.lastIndex
+        val queueLabel = if (playQueue.size > 1 && playerQueueIndex in playQueue.indices) {
+            "${playerQueueIndex + 1} / ${playQueue.size}"
+        } else null
         PlayerScreen(
             item = item,
             settings = settings,
             onClose = { viewModel.closePlayer() },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
-            onPersistProgress = { pos, dur -> viewModel.recordPlaybackProgress(item, pos, dur) },
+            onPersistProgress = { playedItem, pos, dur ->
+                viewModel.recordPlaybackProgress(playedItem, pos, dur)
+            },
             onRequestPip = onRequestPip,
             onDiagnoseAccount = { viewModel.diagnosePlaybackAccount(it) },
-            onResolveStreamUrl = { viewModel.resolvePlayableUrl(it) }
+            onResolveStreamUrl = { viewModel.resolvePlayableUrl(it) },
+            hasPrevious = queueHasPrevious,
+            hasNext = queueHasNext,
+            onPrevious = { viewModel.navigatePlayQueue(-1) },
+            onNext = { viewModel.navigatePlayQueue(1) },
+            queuePositionLabel = queueLabel
         )
         return
     }
@@ -286,7 +300,7 @@ fun NisouAppRoot(
                     isSyncing = isSyncing,
                     onRefreshSection = { viewModel.syncSectionOnDemand(sec) },
                     onGoToSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) },
-                    onPlay = viewModel::openSeriesOrPlay,
+                    onPlay = { item -> viewModel.openFromCatalog(item, sec) },
                     onToggleFavorite = viewModel::toggleFavorite
                 )
             }
@@ -496,7 +510,7 @@ fun NisouAppRoot(
                 seriesInfo = seriesInfo,
                 isLoading = isLoadingSeries,
                 errorMessage = seriesError,
-                onPlayEpisode = viewModel::openPlayer,
+                onPlayEpisode = { episode, queue -> viewModel.openPlayer(episode, queue) },
                 onDismiss = viewModel::closeSeriesDetail
             )
         }

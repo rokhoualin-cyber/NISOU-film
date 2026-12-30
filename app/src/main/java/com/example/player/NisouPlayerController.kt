@@ -3,6 +3,7 @@ package com.example.player
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -32,6 +33,7 @@ import com.example.core.network.NisouHttpClient
 import com.example.core.network.XtreamAccountDiagnostics
 import com.example.core.security.RedactedLogger
 import java.net.UnknownHostException
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,13 +89,22 @@ private data class StreamAttemptSpec(
     val extraHeaders: Map<String, String> = emptyMap()
 )
 
+/**
+ * Single-owner Media3/ExoPlayer controller for one playback session.
+ *
+ * - Every live channel / VOD attempt uses a bounded fallback plan (HLS/TS, User-Agent, transport).
+ * - Rejected streams (HTTP 456/458/403/512) never crash or loop forever: the error is reported
+ *   safely to the UI with Retry/Back actions.
+ * - Releasing is idempotent and closes pooled sockets so panels with max_connections=1 free the slot.
+ */
 @OptIn(UnstableApi::class)
 class NisouPlayerController(
     context: Context,
     private val settings: UserSettings,
-    private val onProgressPersist: (positionMs: Long, durationMs: Long) -> Unit,
+    private val onProgressPersist: (MediaItemUi, positionMs: Long, durationMs: Long) -> Unit,
     private val onDiagnoseAccount: (suspend (MediaItemUi) -> XtreamAccountDiagnostics?)? = null,
-    private val onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null
+    private val onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null,
+    private val onPlaybackEnded: (() -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var reconnectJob: Job? = null
@@ -107,6 +118,8 @@ class NisouPlayerController(
     private var attemptIndex = 0
     private val triedLabels = mutableListOf<String>()
     private val activeClients: MutableList<OkHttpClient> = mutableListOf()
+    @Volatile
+    private var released = false
 
     val trackSelector = DefaultTrackSelector(context).apply {
         val params = buildUponParameters()
@@ -156,9 +169,14 @@ class NisouPlayerController(
             )
         )
         .setTrackSelector(trackSelector)
+        // Audio focus + becoming-noisy handling (pause on unplugged headphones / incoming calls).
+        .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
+        .setHandleAudioBecomingNoisy(true)
+        // Keep Wi-Fi radio awake during long live TV sessions (WAKE_LOCK is already declared).
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         .setLoadControl(
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
                 .build()
         )
         .setMediaSourceFactory(
@@ -188,6 +206,7 @@ class NisouPlayerController(
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (released) return
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
                     if (_playbackState.value !is PlaybackUiState.Reconnecting) {
@@ -203,10 +222,16 @@ class NisouPlayerController(
                 Player.STATE_ENDED -> {
                     persistNow()
                     _playbackState.value = PlaybackUiState.Ready(false)
+                    val endedItem = currentItem
+                    if (endedItem != null && endedItem.mediaType != MediaType.LIVE) {
+                        runCatching { onPlaybackEnded?.invoke() }
+                    }
                 }
                 Player.STATE_IDLE -> {
-                    if (_playbackState.value !is PlaybackUiState.Error &&
-                        _playbackState.value !is PlaybackUiState.Reconnecting
+                    val current = _playbackState.value
+                    if (current !is PlaybackUiState.Error &&
+                        current !is PlaybackUiState.Reconnecting &&
+                        current !is PlaybackUiState.Buffering
                     ) {
                         _playbackState.value = PlaybackUiState.Idle
                     }
@@ -215,152 +240,222 @@ class NisouPlayerController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (released) return
             if (exoPlayer.playbackState == Player.STATE_READY) {
                 _playbackState.value = PlaybackUiState.Ready(isPlaying)
             }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            extractTracks(tracks)
+            if (released) return
+            runCatching { extractTracks(tracks) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val activeSpec = attemptPlan.getOrNull(attemptIndex)
-            val httpEx = generateSequence(error.cause) { it.cause }
-                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                .firstOrNull()
-
-            val headersSummary = httpEx?.let { NisouHttpClient.redactHeadersSummary(it.headerFields) }
-            val rootCause = generateSequence(error.cause) { it.cause }.lastOrNull()
-            val mapped: IptvError? = when {
-                httpEx != null -> {
-                    val snippet = runCatching {
-                        val rawBody = httpEx.responseBody.decodeToString()
-                        val cleaned = rawBody
-                            .replace(Regex("<[^>]+>"), " ")
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-                        RedactedLogger.redactText(cleaned).takeIf { it.isNotBlank() }?.take(140)
-                    }.getOrNull() ?: httpEx.responseMessage?.takeIf { it.isNotBlank() }
-
-                    if (activeSpec != null) {
-                        RedactedLogger.logHttpEvent(
-                            stage = "PLAYER:${activeSpec.label}",
-                            rawUrl = activeSpec.url,
-                            statusCode = httpEx.responseCode,
-                            snippet = snippet
-                        )
-                    }
-                    IptvErrorMapper.fromHttpCode(httpEx.responseCode, serverSnippet = snippet)
-                }
-                rootCause != null -> IptvErrorMapper.fromThrowable(rootCause)
-                else -> null
-            }
-
-            val httpCode = httpEx?.responseCode
-            val isDnsFailure = rootCause is UnknownHostException || mapped is IptvError.DnsFailure
-            val isFatalAuthOrTls = isDnsFailure || mapped is IptvError.TlsError ||
-                mapped is IptvError.Unauthorized || mapped is IptvError.ConnectionRefused
-
-            // 1) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
-            val canSwitchPlan = !isFatalAuthOrTls &&
-                attemptIndex + 1 < attemptPlan.size &&
-                (
-                    (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
-                        (httpCode == 404 && attemptPlan[attemptIndex + 1].url != activeSpec?.url) ||
-                        (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) ||
-                        (error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
-                    )
-
-            if (canSwitchPlan) {
-                attemptIndex++
-                val nextSpec = attemptPlan[attemptIndex]
-                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                _playbackState.value = PlaybackUiState.Reconnecting(
-                    attempt = attemptIndex,
-                    maxAttempts = (attemptPlan.size - 1).coerceAtLeast(1),
-                    detailLabel = nextSpec.label
-                )
-                reconnectJob?.cancel()
-                reconnectJob = scope.launch {
-                    // Release previous stream socket cleanly so max_connections=1 panels free the slot.
-                    exoPlayer.stop()
-                    evictAllSockets()
-                    delay(700L)
-                    currentItem?.let { item ->
-                        prepareAttempt(item, nextSpec, resumePos)
-                    }
-                }
-                return
-            }
-
-            // 2) Only retry transient network/read errors — NEVER hammer HTTP 456/458/401/403/404/406/DNS/TLS!
-            val isTransientRetryable = !isFatalAuthOrTls &&
-                httpCode != 456 && httpCode != 458 &&
-                httpCode != 401 && httpCode != 403 && httpCode != 404 && httpCode != 406 &&
-                (mapped == null || IptvErrorMapper.shouldRetry(mapped))
-
-            if (isTransientRetryable && settings.autoReconnectPlayer && reconnectAttempts < maxReconnectAttempts) {
-                reconnectAttempts++
-                _playbackState.value = PlaybackUiState.Reconnecting(
-                    attempt = reconnectAttempts,
-                    maxAttempts = maxReconnectAttempts,
-                    detailLabel = activeSpec?.label.orEmpty()
-                )
-                reconnectJob?.cancel()
-                reconnectJob = scope.launch {
-                    val backoffMs = 1200L * reconnectAttempts
-                    delay(backoffMs)
-                    val lastPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    exoPlayer.prepare()
-                    if (lastPos > 0L && !exoPlayer.isCurrentMediaItemLive) {
-                        exoPlayer.seekTo(lastPos)
-                    }
-                    exoPlayer.playWhenReady = true
-                }
-                return
-            }
-
-            val code = mapped?.code ?: error.errorCodeName
-            val detail = when {
-                mapped != null -> mapped.title
-                httpCode != null -> "Response code: $httpCode"
-                else -> error.cause?.localizedMessage ?: error.localizedMessage ?: "Stream playback failed."
-            }
-            val shouldDiagnose = (httpCode == 456 || httpCode == 458 || httpCode == 403 || httpCode == 512) &&
-                onDiagnoseAccount != null && currentItem != null
-
-            val errState = PlaybackUiState.Error(
-                code = code,
-                message = RedactedLogger.redactText(detail),
-                suggestion = mapped?.suggestion.orEmpty(),
-                httpStatusCode = httpCode,
-                responseHeadersSummary = headersSummary,
-                triedModes = triedLabels.toList(),
-                isDiagnosingAccount = shouldDiagnose
-            )
-            _playbackState.value = errState
-
-            if (shouldDiagnose) {
-                val targetItem = currentItem!!
+            if (released) return
+            // Error reporting must never crash the app (regression guard for the live-channel NPE).
+            try {
+                handlePlayerError(error)
+            } catch (_: Throwable) {
                 diagJob?.cancel()
-                diagJob = scope.launch {
-                    val diag = runCatching { onDiagnoseAccount.invoke(targetItem) }.getOrNull()
-                    val current = _playbackState.value
-                    if (current is PlaybackUiState.Error) {
-                        _playbackState.value = current.copy(
-                            accountDiagnostics = diag,
-                            isDiagnosingAccount = false
-                        )
-                    }
-                }
+                reconnectJob?.cancel()
+                val safeMessage = runCatching {
+                    RedactedLogger.redactText(error.errorCodeName)
+                }.getOrDefault("Playback error")
+                _playbackState.value = PlaybackUiState.Error(
+                    code = "PLAYBACK_ERROR",
+                    message = safeMessage
+                )
             }
         }
     }
 
     init {
         exoPlayer.addListener(listener)
+        exoPlayer.playWhenReady = false
         startProgressTicker()
+    }
+
+    private fun safeCauses(error: Throwable): List<Throwable> {
+        val causes = mutableListOf<Throwable>()
+        var cursor: Throwable? = error
+        var guard = 0
+        while (cursor != null && guard < 8 && causes.none { it === cursor }) {
+            causes.add(cursor)
+            cursor = runCatching { cursor?.cause }.getOrNull()
+            guard++
+        }
+        return causes
+    }
+
+    private fun handlePlayerError(error: PlaybackException) {
+        val activeSpec = attemptPlan.getOrNull(attemptIndex)
+        val causes = safeCauses(error)
+        val httpEx = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        // Skip the outer PlaybackException itself and inspect only its cause chain (same as before).
+        val rootCause = causes.drop(1).lastOrNull()
+
+        // Media3 header maps can legally contain a null key (the HTTP status line). The safe
+        // helper handles null keys/values without throwing on Kotlin non-null String receivers.
+        val headersSummary = httpEx?.let { ex ->
+            runCatching { NisouHttpClient.redactHeadersSummarySafe(ex.headerFields) }.getOrNull()
+        }
+
+        val mapped: IptvError? = when {
+            httpEx != null -> {
+                val snippet = runCatching {
+                    val body: ByteArray? = httpEx.responseBody
+                    val rawBody = body?.let { bytes ->
+                        String(bytes, 0, minOf(bytes.size, 4096), Charsets.UTF_8)
+                    }.orEmpty()
+                    val cleaned = rawBody
+                        .replace(Regex("<[^>]+>"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    RedactedLogger.redactText(cleaned).takeIf { it.isNotBlank() }?.take(140)
+                }.getOrNull() ?: httpEx.responseMessage?.takeIf { it.isNotBlank() }
+
+                val httpStatus = httpEx.responseCode
+                runCatching {
+                    if (activeSpec != null) {
+                        RedactedLogger.logHttpEvent(
+                            stage = "PLAYER:${activeSpec.label}",
+                            rawUrl = activeSpec.url,
+                            statusCode = httpStatus,
+                            snippet = snippet
+                        )
+                    }
+                }
+                runCatching {
+                    IptvErrorMapper.fromHttpCode(httpStatus, serverSnippet = snippet)
+                }.getOrNull()
+            }
+            rootCause != null -> runCatching { IptvErrorMapper.fromThrowable(rootCause) }.getOrNull()
+            else -> null
+        }
+
+        val httpCode = httpEx?.responseCode
+        val isDnsFailure = rootCause is UnknownHostException || mapped is IptvError.DnsFailure
+        val isFatalAuthOrTls = isDnsFailure || mapped is IptvError.TlsError ||
+            mapped is IptvError.Unauthorized || mapped is IptvError.ConnectionRefused
+
+        // 1) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
+        val canSwitchPlan = !isFatalAuthOrTls &&
+            attemptIndex + 1 < attemptPlan.size &&
+            (
+                (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
+                    (httpCode == 404 && attemptPlan[attemptIndex + 1].url != activeSpec?.url) ||
+                    (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) ||
+                    (error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
+                )
+
+        if (canSwitchPlan) {
+            attemptIndex++
+            val nextSpec = attemptPlan[attemptIndex]
+            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            _playbackState.value = PlaybackUiState.Reconnecting(
+                attempt = attemptIndex + 1,
+                maxAttempts = attemptPlan.size,
+                detailLabel = nextSpec.label
+            )
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                // Release previous stream socket cleanly so max_connections=1 panels free the slot.
+                runCatching { exoPlayer.stop() }
+                evictAllSockets()
+                delay(700L)
+                if (!released) {
+                    currentItem?.let { item ->
+                        runCatching { prepareAttempt(item, nextSpec, resumePos) }
+                            .onFailure { publishInitFailure(it) }
+                    }
+                }
+            }
+            return
+        }
+
+        // 2) Only retry transient network/read errors — NEVER hammer HTTP 456/458/401/403/404/406/DNS/TLS!
+        val isTransientRetryable = !isFatalAuthOrTls &&
+            httpCode != 456 && httpCode != 458 &&
+            httpCode != 401 && httpCode != 403 && httpCode != 404 && httpCode != 406 &&
+            httpCode != 512 &&
+            (mapped == null || IptvErrorMapper.shouldRetry(mapped))
+
+        if (isTransientRetryable && settings.autoReconnectPlayer && reconnectAttempts < maxReconnectAttempts) {
+            reconnectAttempts++
+            _playbackState.value = PlaybackUiState.Reconnecting(
+                attempt = reconnectAttempts,
+                maxAttempts = maxReconnectAttempts,
+                detailLabel = activeSpec?.label.orEmpty()
+            )
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                val backoffMs = 1200L * reconnectAttempts
+                delay(backoffMs)
+                if (released) return@launch
+                val lastPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                runCatching {
+                    exoPlayer.prepare()
+                    if (lastPos > 0L && !exoPlayer.isCurrentMediaItemLive) {
+                        exoPlayer.seekTo(lastPos)
+                    }
+                    exoPlayer.playWhenReady = true
+                }.onFailure { publishInitFailure(it) }
+            }
+            return
+        }
+
+        val code = mapped?.code ?: error.errorCodeName
+        val detail = when {
+            mapped != null -> mapped.title
+            httpCode != null -> "Response code: $httpCode"
+            else -> error.cause?.localizedMessage
+                ?: error.localizedMessage
+                ?: "Stream playback failed (${error.errorCodeName})."
+        }
+        val safeDetail = runCatching { RedactedLogger.redactText(detail) }
+            .getOrDefault("Stream playback failed (${error.errorCodeName}).")
+        val shouldDiagnose = (httpCode == 456 || httpCode == 458 || httpCode == 403 || httpCode == 512) &&
+            onDiagnoseAccount != null && currentItem != null
+
+        val errState = PlaybackUiState.Error(
+            code = code,
+            message = safeDetail,
+            suggestion = mapped?.suggestion.orEmpty(),
+            httpStatusCode = httpCode,
+            responseHeadersSummary = headersSummary,
+            triedModes = triedLabels.toList(),
+            isDiagnosingAccount = shouldDiagnose
+        )
+        _playbackState.value = errState
+
+        if (shouldDiagnose) {
+            val targetItem = currentItem ?: return
+            diagJob?.cancel()
+            diagJob = scope.launch {
+                val diag = runCatching {
+                    if (onDiagnoseAccount != null) onDiagnoseAccount.invoke(targetItem) else null
+                }.getOrNull()
+                val current = _playbackState.value
+                if (current is PlaybackUiState.Error) {
+                    _playbackState.value = current.copy(
+                        accountDiagnostics = diag,
+                        isDiagnosingAccount = false
+                    )
+                }
+            }
+        }
+    }
+
+    private fun publishInitFailure(t: Throwable) {
+        val message = runCatching {
+            RedactedLogger.redactText(t.localizedMessage ?: "Unable to start playback.")
+        }.getOrDefault("Unable to start playback.")
+        _playbackState.value = PlaybackUiState.Error(
+            code = "PLAYER_INIT",
+            message = message.ifBlank { "Unable to start playback." },
+            triedModes = triedLabels.toList()
+        )
     }
 
     fun load(
@@ -368,23 +463,37 @@ class NisouPlayerController(
         formatOverride: StreamFormatPreference? = null,
         uaOverride: PlayerUserAgentPreset? = null
     ) {
+        if (released) return
         currentItem = item
+        // A fresh load (retry / channel switch / format change) must re-resolve one-time Stalker links.
+        resolvedBaseUrl = null
         reconnectAttempts = 0
         reconnectJob?.cancel()
         diagJob?.cancel()
         triedLabels.clear()
+        attemptPlan = emptyList()
+        attemptIndex = 0
+        _audioTracks.value = emptyList()
+        _subtitleTracks.value = emptyList()
+        _videoQualities.value = emptyList()
+        _positionMs.value = 0L
+        _durationMs.value = 0L
         _playbackState.value = PlaybackUiState.Buffering
+        runCatching { exoPlayer.stop() }
 
         val resolver = onResolveStreamUrl
-        if (resolver != null && resolvedBaseUrl == null) {
+        if (resolver != null) {
             reconnectJob = scope.launch {
                 val resolved = runCatching { resolver(item) }.getOrDefault(item.streamUrl)
+                if (released || currentItem?.id != item.id) return@launch
                 resolvedBaseUrl = resolved
-                startWithPlan(item, resolved, formatOverride, uaOverride)
+                val base = resolved.ifBlank { item.streamUrl }
+                runCatching { startWithPlan(item, base, formatOverride, uaOverride) }
+                    .onFailure { publishInitFailure(it) }
             }
         } else {
-            val base = resolvedBaseUrl ?: item.streamUrl
-            startWithPlan(item, base, formatOverride, uaOverride)
+            runCatching { startWithPlan(item, item.streamUrl, formatOverride, uaOverride) }
+                .onFailure { publishInitFailure(it) }
         }
     }
 
@@ -394,16 +503,24 @@ class NisouPlayerController(
         formatOverride: StreamFormatPreference?,
         uaOverride: PlayerUserAgentPreset?
     ) {
+        if (effectiveUrl.isBlank()) {
+            publishInitFailure(IllegalStateException("No playable stream URL was found for this item."))
+            return
+        }
         val chosenFormat = formatOverride ?: settings.streamFormatPreference
         val chosenUa = uaOverride ?: settings.playerUserAgentPreset
         attemptPlan = buildAttemptPlan(item, effectiveUrl, chosenFormat, chosenUa)
         attemptIndex = 0
+        val first = attemptPlan.firstOrNull() ?: run {
+            publishInitFailure(IllegalStateException("No playable stream URL was found for this item."))
+            return
+        }
 
         val resumePos = if (item.resumePositionMs > 2_000L && item.mediaType != MediaType.LIVE) {
             item.resumePositionMs
         } else 0L
 
-        prepareAttempt(item, attemptPlan.first(), resumePos)
+        prepareAttempt(item, first, resumePos)
     }
 
     fun retry() {
@@ -479,7 +596,6 @@ class NisouPlayerController(
             )
         )
 
-        // Step 3: Native HttpURLConnection stack (bypasses OkHttp TLS/header fingerprinting)
         val c2 = candidates.getOrNull(2) ?: c1
         plan.add(
             StreamAttemptSpec(
@@ -492,7 +608,6 @@ class NisouPlayerController(
             )
         )
 
-        // Step 4: Native HttpURLConnection + FFmpeg Lavf UA + direct/root Xtream URL (if available)
         val c3 = candidates.getOrNull(3) ?: c0
         plan.add(
             StreamAttemptSpec(
@@ -513,7 +628,7 @@ class NisouPlayerController(
             triedLabels.add(spec.label)
         }
         val uri = Uri.parse(spec.url)
-        val path = uri.path.orEmpty().lowercase()
+        val path = uri.path.orEmpty().lowercase(Locale.ROOT)
         val builder = MediaItem.Builder().setUri(uri)
         // Force MIME only on first attempt so redirected TS/HLS streams auto-sniff cleanly on fallback.
         if (spec.forceMimeType) {
@@ -573,11 +688,21 @@ class NisouPlayerController(
     }
 
     fun togglePlayPause() {
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+        if (released) return
+        runCatching {
+            when {
+                exoPlayer.playbackState == Player.STATE_ENDED -> {
+                    exoPlayer.seekTo(0L)
+                    exoPlayer.play()
+                }
+                exoPlayer.playWhenReady -> exoPlayer.pause()
+                else -> exoPlayer.play()
+            }
+        }
     }
 
     fun seekBy(deltaMs: Long) {
-        if (exoPlayer.isCurrentMediaItemLive) return
+        if (released || exoPlayer.isCurrentMediaItemLive) return
         val dur = exoPlayer.duration.coerceAtLeast(0L)
         val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
         exoPlayer.seekTo(target)
@@ -585,19 +710,26 @@ class NisouPlayerController(
     }
 
     fun seekTo(positionMs: Long) {
-        if (exoPlayer.isCurrentMediaItemLive) return
-        exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
-        _positionMs.value = positionMs
+        if (released || exoPlayer.isCurrentMediaItemLive) return
+        val target = positionMs.coerceAtLeast(0L)
+        exoPlayer.seekTo(target)
+        _positionMs.value = target
     }
 
     fun selectAudioTrack(option: TrackOption) {
-        val group = option.group ?: return
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .setOverrideForType(TrackSelectionOverride(group, option.trackIndex))
-            .build()
+        if (released) return
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        val group = option.group
+        if (group == null) {
+            builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        } else {
+            builder.setOverrideForType(TrackSelectionOverride(group, option.trackIndex))
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
     }
 
     fun selectSubtitleTrack(option: TrackOption) {
+        if (released) return
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
         if (option.group == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -610,6 +742,7 @@ class NisouPlayerController(
     }
 
     fun selectVideoQuality(option: TrackOption) {
+        if (released) return
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
         if (option.group == null) {
             builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
@@ -623,6 +756,7 @@ class NisouPlayerController(
         val audio = mutableListOf<TrackOption>()
         val subs = mutableListOf(TrackOption(id = "off", label = "Off", isSelected = true))
         val qualities = mutableListOf(TrackOption(id = "auto", label = "Auto", isSelected = true))
+        var anyAudioSelected = false
 
         tracks.groups.forEachIndexed { gIdx, group ->
             val mediaGroup = group.mediaTrackGroup
@@ -631,12 +765,13 @@ class NisouPlayerController(
                 val selected = group.isTrackSelected(tIdx)
                 when (group.type) {
                     C.TRACK_TYPE_AUDIO -> {
-                        val lang = fmt.language?.uppercase() ?: "UND"
+                        val lang = fmt.language?.uppercase(Locale.ROOT) ?: "UND"
                         val label = fmt.label?.takeIf { it.isNotBlank() } ?: "Audio $lang"
+                        if (selected) anyAudioSelected = true
                         audio.add(TrackOption("a_${gIdx}_$tIdx", label, mediaGroup, tIdx, selected))
                     }
                     C.TRACK_TYPE_TEXT -> {
-                        val lang = fmt.language?.uppercase() ?: "SUB"
+                        val lang = fmt.language?.uppercase(Locale.ROOT) ?: "SUB"
                         val label = fmt.label?.takeIf { it.isNotBlank() } ?: "Subtitle $lang"
                         if (selected) subs[0] = subs[0].copy(isSelected = false)
                         subs.add(TrackOption("s_${gIdx}_$tIdx", label, mediaGroup, tIdx, selected))
@@ -652,6 +787,9 @@ class NisouPlayerController(
                 }
             }
         }
+        if (audio.isNotEmpty()) {
+            audio.add(0, TrackOption("auto_audio", "Auto", null, -1, !anyAudioSelected))
+        }
         _audioTracks.value = audio
         _subtitleTracks.value = subs
         _videoQualities.value = qualities
@@ -659,36 +797,44 @@ class NisouPlayerController(
 
     private fun startProgressTicker() {
         progressJob = scope.launch {
-            while (true) {
+            while (!released) {
                 delay(1000L)
-                _positionMs.value = exoPlayer.currentPosition.coerceAtLeast(0L)
-                _durationMs.value = exoPlayer.duration.coerceAtLeast(0L)
+                if (released) break
+                _positionMs.value = runCatching { exoPlayer.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+                _durationMs.value = runCatching { exoPlayer.duration }.getOrDefault(0L).coerceAtLeast(0L)
             }
         }
     }
 
     fun persistNow() {
-        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val dur = exoPlayer.duration.coerceAtLeast(0L)
-        if (pos > 0L) onProgressPersist(pos, dur)
+        val item = currentItem ?: return
+        if (item.mediaType == MediaType.LIVE) return
+        val pos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+        val dur = runCatching { exoPlayer.duration }.getOrDefault(0L).coerceAtLeast(0L)
+        if (pos > 0L) {
+            runCatching { onProgressPersist(item, pos, dur) }
+        }
     }
 
     fun pause() {
-        persistNow()
-        exoPlayer.pause()
+        if (released) return
+        runCatching { persistNow() }
+        runCatching { exoPlayer.pause() }
     }
 
     fun release() {
-        persistNow()
+        if (released) return
+        released = true
+        runCatching { persistNow() }
         reconnectJob?.cancel()
         progressJob?.cancel()
         diagJob?.cancel()
-        exoPlayer.removeListener(listener)
-        exoPlayer.stop()
-        exoPlayer.release()
+        scope.cancel()
+        runCatching { exoPlayer.removeListener(listener) }
+        runCatching { exoPlayer.stop() }
+        runCatching { exoPlayer.release() }
         // Immediately close pooled HTTP sockets so max_connections=1 IPTV panels release the slot.
         evictAllSockets()
         activeClients.clear()
-        scope.cancel()
     }
 }
