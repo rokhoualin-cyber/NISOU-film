@@ -149,6 +149,23 @@ class NisouCoreUnitTest {
     }
 
     @Test
+    fun errorMapper_explainsHttpsOnPlainHttpPortWithoutDisablingTls() {
+        val mismatch = IptvErrorMapper.fromThrowable(
+            javax.net.ssl.SSLException("Unexpected response: wrong version number")
+        )
+        assertTrue(mismatch is IptvError.TlsError)
+        assertTrue(mismatch.title.contains("protocol mismatch", ignoreCase = true))
+        assertTrue(mismatch.suggestion.contains("HTTPS", ignoreCase = true) ||
+            mismatch.suggestion.contains("port", ignoreCase = true))
+
+        val certificate = IptvErrorMapper.fromThrowable(
+            SSLHandshakeException("certificate expired")
+        )
+        assertTrue(certificate is IptvError.TlsError)
+        assertTrue(certificate.title.contains("certificate", ignoreCase = true))
+    }
+
+    @Test
     fun errorMapper_distinguishesConnectionRefusedAndTimeoutsAndDnsNonExpiry() {
         assertTrue(IptvErrorMapper.fromThrowable(ConnectException("Connection refused")) is IptvError.ConnectionRefused)
         assertTrue(IptvErrorMapper.fromThrowable(SocketTimeoutException("failed to connect")) is IptvError.ConnectTimeout)
