@@ -36,6 +36,12 @@ class SubscriptionRepository(
     val activeSubscription: Flow<SubscriptionSummary?> =
         dao.observeActive().map { it?.toSummary() }
 
+    private fun closeTransientClient(client: okhttp3.OkHttpClient) {
+        runCatching { client.dispatcher.cancelAll() }
+        runCatching { client.connectionPool.evictAll() }
+        runCatching { client.dispatcher.executorService.shutdown() }
+    }
+
     suspend fun getActive(): SubscriptionSummary? = dao.getActive()?.toSummary()
 
     suspend fun addOrUpdateSubscription(
@@ -254,20 +260,26 @@ class SubscriptionRepository(
             disableGzip = true
         )
 
-        val rawResult = when (summary.type) {
-            ProtocolType.XTREAM -> XtreamClient(client).verifyFast(
-                summary.serverUrl, summary.username, summary.password
-            )
-            ProtocolType.STALKER -> StalkerClient(client).verifyFast(
-                summary.serverUrl, summary.macAddress
-            )
-            ProtocolType.M3U, ProtocolType.M3U8 -> verifyM3uSample(
-                apiClient = client,
-                playlistClient = playlistClient,
-                fallbackPlaylistClient = fallbackPlaylistClient,
-                rawUrl = summary.serverUrl,
-                subId = subscriptionId
-            )
+        val rawResult = try {
+            when (summary.type) {
+                ProtocolType.XTREAM -> XtreamClient(client).verifyFast(
+                    summary.serverUrl, summary.username, summary.password
+                )
+                ProtocolType.STALKER -> StalkerClient(client).verifyFast(
+                    summary.serverUrl, summary.macAddress
+                )
+                ProtocolType.M3U, ProtocolType.M3U8 -> verifyM3uSample(
+                    apiClient = client,
+                    playlistClient = playlistClient,
+                    fallbackPlaylistClient = fallbackPlaylistClient,
+                    rawUrl = summary.serverUrl,
+                    subId = subscriptionId
+                )
+            }
+        } finally {
+            // These clients are created for this one verification only. Always release their
+            // sockets and dispatcher threads, including when parsing or DAO work throws.
+            listOf(client, playlistClient, fallbackPlaylistClient).forEach { closeTransientClient(it) }
         }
 
         val result = rawResult.copy(
