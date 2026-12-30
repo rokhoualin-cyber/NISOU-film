@@ -164,7 +164,30 @@ object IptvErrorMapper {
             }
             IptvError.DnsFailure(clean)
         }
-        is SSLHandshakeException, is SSLException -> IptvError.TlsError("TLS / SSL error: ${t.message ?: "certificate rejected"}.")
+        is SSLHandshakeException, is SSLException -> {
+            val raw = generateSequence(t) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" | ")
+                .take(600)
+            val normalized = raw.lowercase()
+            val protocolMismatch = listOf(
+                "wrong version number",
+                "unrecognized ssl message",
+                "not an ssl/tls record",
+                "plaintext connection",
+                "plain http request was sent to https",
+                "packet length too long",
+                "record overflow",
+                "unsupported or unrecognized ssl message"
+            ).any { normalized.contains(it) }
+
+            val detail = if (protocolMismatch) {
+                "TLS protocol mismatch: the selected HTTPS address/port appears to speak plain HTTP (or the provider's HTTPS port is different). Ask the provider for the exact HTTP/HTTPS scheme and port, then correct only that subscription's URL. NISOU4K will not silently downgrade HTTPS or send credentials over unencrypted HTTP."
+            } else {
+                "TLS certificate/handshake failure: ${raw.ifBlank { "the provider rejected the secure connection" }}. Verify the provider's HTTPS certificate, hostname and TLS port. If the provider officially supports HTTP, change the scheme manually for this subscription only; TLS verification remains enabled."
+            }
+            IptvError.TlsError(detail)
+        }
         is ConnectException -> {
             val msg = t.message?.lowercase().orEmpty()
             if ("refused" in msg || "econnrefused" in msg) {
