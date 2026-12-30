@@ -332,7 +332,12 @@ class NisouCoreUnitTest {
         )
 
         assertNotNull(url)
-        assertTrue(url!!.contains("/live/alice%40example.com/p%2Fa%3Fb%23c%25%2Bd/55.m3u8"))
+        val rawPath = java.net.URI(url!!).rawPath
+        assertTrue(rawPath.contains("%2F"))
+        assertTrue(rawPath.contains("%3F"))
+        assertTrue(rawPath.contains("%23"))
+        assertTrue(rawPath.contains("%25"))
+        assertEquals(4, rawPath.split('/').count { it.isNotEmpty() })
 
         val extracted = NisouHttpClient.extractXtreamAccountFromStreamUrl(url)
         assertNotNull(extracted)

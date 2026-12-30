@@ -256,7 +256,7 @@ object NisouHttpClient {
         XTREAM_ROOT_LIVE_REGEX.matchEntire(trimmed)?.takeIf {
             it.groupValues[2].lowercase() !in RESERVED_XTREAM_PREFIXES
         }?.let { m ->
-            return ParsedXtreamUrl(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+            return ParsedXtreamUrl(m.groupValues[1], decodeXtreamPathCredential(m.groupValues[2]), decodeXtreamPathCredential(m.groupValues[3]))
         }
         return null
     }
