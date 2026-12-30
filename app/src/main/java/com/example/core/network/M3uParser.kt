@@ -37,6 +37,9 @@ object M3uParser {
             if (line.isEmpty()) continue
 
             if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                // A new entry owns its own VLC request headers. If a previous entry was
+                // malformed/incomplete (no URL), never leak its headers into this channel.
+                pendingHeaders.clear()
                 val attrs = mutableMapOf<String, String>()
                 ATTR_REGEX.findAll(line).forEach { match ->
                     val value = match.groupValues[2]
