@@ -156,6 +156,15 @@ class NisouPlayerController(
         }
     }
 
+    /**
+     * Channel changes can create alternate-UA clients. Keep only the primary client after
+     * stopping playback so old connection pools cannot accumulate or hold panel slots.
+     */
+    private fun releaseTransientClients() {
+        evictAllSockets()
+        activeClients.removeAll { it !== primaryClient }
+    }
+
     private val initialUa = settings.playerUserAgentPreset.userAgent
         .ifBlank { NisouHttpClient.PLAYER_FALLBACK_USER_AGENT }
 
@@ -480,6 +489,7 @@ class NisouPlayerController(
         _durationMs.value = 0L
         _playbackState.value = PlaybackUiState.Buffering
         runCatching { exoPlayer.stop() }
+        releaseTransientClients()
 
         val resolver = onResolveStreamUrl
         if (resolver != null) {
