@@ -93,6 +93,13 @@ class NisouCoreUnitTest {
         assertFalse(xtreamStream.contains("alice"))
         assertFalse(xtreamStream.contains("secret123"))
 
+        val rootXtream = RedactedLogger.redactUrl(
+            "http://panel.test:8080/alice/secret123/98765.ts"
+        )
+        assertTrue(rootXtream.contains("/***/***/98765.ts"))
+        assertFalse(rootXtream.contains("alice"))
+        assertFalse(rootXtream.contains("secret123"))
+
         val vodStream = RedactedLogger.redactText(
             "Rejected: https://panel.test:8443/movie/bob/pw456/123.mp4"
         )
