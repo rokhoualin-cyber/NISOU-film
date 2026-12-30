@@ -319,6 +319,33 @@ class NisouCoreUnitTest {
     }
 
     @Test
+    fun xtreamStreamUrls_encodeReservedCredentialsAndKeepLogsRedacted() {
+        val username = "alice@example.com"
+        val password = "p/a?b#c%+d"
+        val url = com.example.core.network.XtreamClient.buildStreamUrl(
+            baseUrl = "https://panel.test:8443",
+            mediaType = MediaType.LIVE,
+            username = username,
+            password = password,
+            streamId = "55",
+            containerExtension = "m3u8"
+        )
+
+        assertNotNull(url)
+        assertTrue(url!!.contains("/live/alice%40example.com/p%2Fa%3Fb%23c%25%2Bd/55.m3u8"))
+
+        val extracted = NisouHttpClient.extractXtreamAccountFromStreamUrl(url)
+        assertNotNull(extracted)
+        assertEquals(username, extracted!!.username)
+        assertEquals(password, extracted.password)
+
+        val redacted = RedactedLogger.redactUrl(url)
+        assertTrue(redacted.contains("/live/***/***/55.m3u8"))
+        assertFalse(redacted.contains("alice"))
+        assertFalse(redacted.contains("p%2F"))
+    }
+
+    @Test
     fun xtreamClient_extractsSeriesIdFromContainerUrl() {
         val id = com.example.core.network.XtreamClient.extractSeriesIdFromUrl(
             "http://panel.example:8080/series/alice/secret/4521.mp4"

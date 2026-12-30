@@ -8,6 +8,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -236,15 +237,21 @@ object NisouHttpClient {
      * Extracts Xtream server base + username + password from an active stream URL (or /live/, /movie/, /series/)
      * solely to run a read-only player_api.php diagnostic check on HTTP 456/458/403.
      */
+    private fun decodeXtreamPathCredential(value: String): String =
+        runCatching {
+            // URLDecoder treats '+' as a space, but '+' is literal inside a URL path segment.
+            URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(value)
+
     fun extractXtreamAccountFromStreamUrl(rawUrl: String): ParsedXtreamUrl? {
         val trimmed = rawUrl.trim()
         XTREAM_LIVE_URL_REGEX.matchEntire(trimmed)?.let { m ->
-            return ParsedXtreamUrl(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+            return ParsedXtreamUrl(m.groupValues[1], decodeXtreamPathCredential(m.groupValues[2]), decodeXtreamPathCredential(m.groupValues[3]))
         }
         val vodOrSeries = Regex("""^(https?://[^/]+)/(?:movie|series)/([^/]+)/([^/]+)/[^/?#]+""", RegexOption.IGNORE_CASE)
             .find(trimmed)
         if (vodOrSeries != null) {
-            return ParsedXtreamUrl(vodOrSeries.groupValues[1], vodOrSeries.groupValues[2], vodOrSeries.groupValues[3])
+            return ParsedXtreamUrl(vodOrSeries.groupValues[1], decodeXtreamPathCredential(vodOrSeries.groupValues[2]), decodeXtreamPathCredential(vodOrSeries.groupValues[3]))
         }
         XTREAM_ROOT_LIVE_REGEX.matchEntire(trimmed)?.takeIf {
             it.groupValues[2].lowercase() !in RESERVED_XTREAM_PREFIXES

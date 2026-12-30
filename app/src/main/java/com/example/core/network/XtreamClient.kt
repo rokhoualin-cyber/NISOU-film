@@ -257,11 +257,14 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             }
             val logo = obj.optString("stream_icon").ifBlank { obj.optString("cover") }
             val catId = obj.optString("category_name").ifBlank { categoryPrefix }
-            val streamUrl = when (mediaType) {
-                MediaType.LIVE -> "$base/live/$username/$password/$streamId.m3u8"
-                MediaType.MOVIE -> "$base/movie/$username/$password/$streamId.$ext"
-                MediaType.SERIES -> "$base/series/$username/$password/$streamId.$ext"
-            }
+            val streamUrl = buildStreamUrl(
+                baseUrl = base,
+                mediaType = mediaType,
+                username = username,
+                password = password,
+                streamId = streamId,
+                containerExtension = ext
+            ) ?: return emptyList<MediaItemUi>() to IptvError.InvalidUrl("Could not build Xtream stream URL.")
             val section = M3uParser.inferSectionTag(catId, name, mediaType)
             val lang = M3uParser.inferLanguageTag(catId, name)
             val year = obj.optString("year").toIntOrNull()
@@ -389,6 +392,33 @@ class XtreamClient(private val httpClient: OkHttpClient) {
     }
 
     companion object {
+        /**
+         * Builds Xtream stream URLs with credentials encoded as single path segments.
+         * This preserves credentials containing reserved characters such as /, ?, #, + or %.
+         */
+        internal fun buildStreamUrl(
+            baseUrl: String,
+            mediaType: MediaType,
+            username: String,
+            password: String,
+            streamId: String,
+            containerExtension: String
+        ): String? {
+            val endpoint = when (mediaType) {
+                MediaType.LIVE -> "live"
+                MediaType.MOVIE -> "movie"
+                MediaType.SERIES -> "series"
+            }
+            val base = baseUrl.toHttpUrlOrNull() ?: return null
+            return base.newBuilder()
+                .addPathSegment(endpoint)
+                .addPathSegment(username)
+                .addPathSegment(password)
+                .addPathSegment("$streamId.$containerExtension")
+                .build()
+                .toString()
+        }
+
         private val SERIES_ID_REGEX = Regex("""/series/[^/]+/[^/]+/(\d+)(?:\.[a-zA-Z0-9]+)?$""")
 
         fun extractSeriesIdFromUrl(streamUrl: String): String? {
@@ -435,7 +465,14 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                     val epPlot = epInfo?.optString("plot").orEmpty()
                     val epDuration = epInfo?.optString("duration").orEmpty()
                     val epImage = epInfo?.optString("movie_image").orEmpty().ifBlank { cover }
-                    val playUrl = "$baseUrl/series/$username/$password/$epId.$ext"
+                    val playUrl = buildStreamUrl(
+                        baseUrl = baseUrl,
+                        mediaType = MediaType.SERIES,
+                        username = username,
+                        password = password,
+                        streamId = epId,
+                        containerExtension = ext
+                    ) ?: return null
                     eps.add(
                         SeriesEpisodeItem(
                             id = M3uParser.stableId(subscriptionId, "EP_$epId"),
