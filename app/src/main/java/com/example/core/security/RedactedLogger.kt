@@ -19,9 +19,15 @@ object RedactedLogger {
             // Xtream stream URLs put account credentials in path segments rather than
             // query parameters: /live|movie|series/username/password/streamId.
             // Mask those segments too, otherwise player HTTP diagnostics leak credentials.
-            val path = uri.path.orEmpty().replace(
-                Regex("(?i)(/(?:live|movie|series|timeshift)/)[^/]+/[^/]+(?=/|$)")
-            ) { match -> match.groupValues[1] + "***/***" }
+            val path = uri.path.orEmpty()
+                .replace(
+                    Regex("(?i)(/(?:live|movie|series|timeshift)/)[^/]+/[^/]+(?=/|$)")
+                ) { match -> match.groupValues[1] + "***/***" }
+                // Some Xtream panels expose streams as /username/password/id.ext
+                // without the /live, /movie, or /series prefix.
+                .replace(
+                    Regex("(?i)^/[^/]+/[^/]+/(?=[0-9]+(?:\.[a-z0-9]+)?$)")
+                ) { "/***/***/" }
             val query = uri.rawQuery
             if (query.isNullOrBlank()) {
                 "$scheme://$host$port$path"
