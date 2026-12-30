@@ -14,6 +14,7 @@ import java.security.MessageDigest
 object M3uParser {
     private val ATTR_REGEX = Regex("""([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""")
     private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+    private val SERIES_EPISODE_REGEX = Regex("""s\d{1,2}e\d{1,2}""", RegexOption.IGNORE_CASE)
 
     fun parse(
         reader: Reader,
@@ -132,7 +133,7 @@ object M3uParser {
         val u = url.lowercase()
         return when {
             "/series/" in u || "series" in g || "مسلسلات" in g || "séries" in g ||
-                Regex("""s\d{1,2}e\d{1,2}""").containsMatchIn(t) -> MediaType.SERIES
+                SERIES_EPISODE_REGEX.containsMatchIn(t) -> MediaType.SERIES
             "/movie/" in u || "/movies/" in u || "movie" in g || "vod" in g ||
                 "film" in g || "أفلام" in g || "cinema" in g || u.endsWith(".mp4") || u.endsWith(".mkv") -> MediaType.MOVIE
             else -> MediaType.LIVE
