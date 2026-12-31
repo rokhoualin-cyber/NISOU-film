@@ -382,6 +382,7 @@ fun SubscriptionsScreen(
             initialTvPairingJson = initialTvPairingJson,
             onImported = { payload ->
                 showImportQr = false
+                onPairingLinkConsumed()
                 onSaveAndVerify(
                     0L,
                     payload.name,
