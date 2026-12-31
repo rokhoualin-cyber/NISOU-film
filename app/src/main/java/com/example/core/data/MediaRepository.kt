@@ -164,6 +164,24 @@ class MediaRepository(private val dbManager: SubscriptionDatabaseManager) {
         }
     }
 
+    suspend fun updateItem(subscriptionId: Long, itemId: String, title: String, streamUrl: String) {
+        val cleanTitle = title.trim()
+        val cleanUrl = streamUrl.trim()
+        require(cleanTitle.isNotBlank()) { "Channel name cannot be empty." }
+        require(cleanUrl.startsWith("http://", true) || cleanUrl.startsWith("https://", true) ||
+            cleanUrl.startsWith("rtsp://", true) || cleanUrl.startsWith("rtmp://", true)) {
+            "Stream URL must use HTTP, HTTPS, RTSP or RTMP."
+        }
+        withContext(Dispatchers.IO) {
+            dbManager.databaseFor(subscriptionId).mediaItemDao()
+                .updateDetails(itemId, cleanTitle, cleanUrl)
+        }
+    }
+
+    suspend fun deleteItem(subscriptionId: Long, itemId: String) = withContext(Dispatchers.IO) {
+        dbManager.databaseFor(subscriptionId).mediaItemDao().deleteById(itemId)
+    }
+
     suspend fun toggleFavorite(subscriptionId: Long, itemId: String, currentFav: Boolean) {
         withContext(Dispatchers.IO) {
             dbManager.databaseFor(subscriptionId).mediaItemDao().setFavorite(itemId, !currentFav)
