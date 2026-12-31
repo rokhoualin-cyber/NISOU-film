@@ -429,6 +429,30 @@ class MainViewModel(
         }
     }
 
+    fun updateCatalogItem(item: MediaItemUi, title: String, streamUrl: String) {
+        viewModelScope.launch {
+            runCatching {
+                container.mediaRepository.updateItem(item.subscriptionId, item.id, title, streamUrl)
+            }.onSuccess {
+                _statusBanner.value = "Channel updated."
+            }.onFailure { error ->
+                _statusBanner.value = error.message ?: "Could not update channel."
+            }
+        }
+    }
+
+    fun deleteCatalogItem(item: MediaItemUi) {
+        viewModelScope.launch {
+            runCatching {
+                container.mediaRepository.deleteItem(item.subscriptionId, item.id)
+            }.onSuccess {
+                _statusBanner.value = "Channel deleted."
+            }.onFailure { error ->
+                _statusBanner.value = error.message ?: "Could not delete channel."
+            }
+        }
+    }
+
     fun toggleFavorite(item: MediaItemUi) {
         viewModelScope.launch {
             container.mediaRepository.toggleFavorite(item.subscriptionId, item.id, item.isFavorite)
