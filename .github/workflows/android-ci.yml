@@ -63,27 +63,6 @@ jobs:
             cp .env.example .env
           fi
 
-      - name: Inject built-in IPTV source from repository secret
-        env:
-          BUILTIN_IPTV_URL: ${{ secrets.BUILTIN_IPTV_URL }}
-        run: |
-          python3 - <<'PY'
-          import os, re
-          url = os.environ.get("BUILTIN_IPTV_URL", "").strip()
-          if url:
-              path = ".env"
-              text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
-              line = "BUILTIN_IPTV_URL=" + url
-              if re.search(r"^BUILTIN_IPTV_URL=.*$", text, re.M):
-                  text = re.sub(r"^BUILTIN_IPTV_URL=.*$", lambda _: line, text, flags=re.M)
-              else:
-                  text += ("\n" if text and not text.endswith("\n") else "") + line + "\n"
-              open(path, "w", encoding="utf-8").write(text)
-              print("Built-in IPTV source configured from repository secret.")
-          else:
-              print("BUILTIN_IPTV_URL secret is empty; building without a built-in source.")
-          PY
-
       - name: Run unit & Robolectric tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
