@@ -58,6 +58,14 @@ class Nisou4kApp : Application(), ImageLoaderFactory {
                 val settings = container.settingsStore.settingsFlow.first()
                 // Import each provider catalog sequentially to respect panels with one connection.
                 ids.forEach { id ->
+                    // Only run the automatic first-install import once. Verification and sync
+                    // update lastUpdatedEpochMs, so opening the app later won't repeatedly
+                    // hammer provider panels or reload thousands of existing catalog rows.
+                    val current = container.masterDatabase.subscriptionDao().getById(id)
+                        ?: return@forEach
+                    if (current.lastUpdatedEpochMs != 0L || current.status != "IDLE") {
+                        return@forEach
+                    }
                     val verification = repository.verifySubscription(id, settings)
                     if (verification.error == null && verification.sampleStreamsVerified > 0) {
                         repository.syncAllCatalog(id, settings)
