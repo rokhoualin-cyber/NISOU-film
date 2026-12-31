@@ -83,6 +83,7 @@ import com.example.core.model.SubscriptionStatus
 import com.example.core.model.SubscriptionSummary
 import com.example.core.model.VerificationStepResult
 import com.example.core.network.NisouHttpClient
+import com.example.core.network.ImportedSubscriptionPayload
 import com.example.core.model.BuiltInSubscription
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.QrExportDialog
@@ -138,6 +139,7 @@ fun SubscriptionsScreen(
         mac: String,
         makeActive: Boolean
     ) -> Unit,
+    onImportPairedSubscription: suspend (ImportedSubscriptionPayload) -> Boolean,
     onVerify: (Long) -> Unit,
     onTestDns: (Long) -> Unit = {},
     onActivate: (Long) -> Unit,
@@ -382,18 +384,12 @@ fun SubscriptionsScreen(
         QrPairingDialog(
             initialTvPairingJson = initialTvPairingJson,
             onImported = { payload ->
-                showImportQr = false
-                onPairingLinkConsumed()
-                onSaveAndVerify(
-                    0L,
-                    payload.name,
-                    payload.type,
-                    payload.serverUrl,
-                    payload.username,
-                    payload.password,
-                    payload.macAddress,
-                    subscriptions.isEmpty()
-                )
+                val saved = onImportPairedSubscription(payload)
+                if (saved) {
+                    showImportQr = false
+                    onPairingLinkConsumed()
+                }
+                saved
             },
             onOpenManualEntry = {
                 editingSub = null
