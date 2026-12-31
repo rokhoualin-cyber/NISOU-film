@@ -135,6 +135,12 @@ interface MediaItemDao {
     @Query("UPDATE media_items SET isFavorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
+    @Query("UPDATE media_items SET title = :title, streamUrl = :streamUrl WHERE id = :id")
+    suspend fun updateDetails(id: String, title: String, streamUrl: String)
+
+    @Query("DELETE FROM media_items WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("UPDATE media_items SET resumePositionMs = :posMs, durationMs = :durMs, lastWatchedMs = :watchedAt WHERE id = :id")
     suspend fun updateWatchProgress(id: String, posMs: Long, durMs: Long, watchedAt: Long)
 
