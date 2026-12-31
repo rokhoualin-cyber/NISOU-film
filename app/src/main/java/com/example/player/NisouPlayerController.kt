@@ -946,14 +946,17 @@ class NisouPlayerController(
     fun selectAudioTrack(option: TrackOption) {
         if (released) return
         if (audioMode == AudioOutputMode.MUTED_VIDEO_ONLY) {
-            val resumePos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
-            val item = currentItem
-            val spec = attemptPlan.getOrNull(attemptIndex)
-            rebuildPlayerForAudioMode(AudioOutputMode.SAFE_STEREO_PCM)
+            // The muted fallback disables audio through track selection; its AudioSink is still
+            // compatible with SAFE_STEREO_PCM. Re-enable audio on the same player so the
+            // TrackGroup supplied by the UI remains valid (rebuilding here would invalidate it).
+            audioMode = AudioOutputMode.SAFE_STEREO_PCM
+            audioRecoveryStep = 1
             _audioFallbackNotice.value = AudioFallbackNotice.SAFE_STEREO
-            if (item != null && spec != null) {
-                prepareAttempt(item, spec, resumePos)
-            }
+            trackSelector.parameters = trackSelector.buildUponParameters()
+                .setMaxAudioChannelCount(2)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .build()
         }
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
