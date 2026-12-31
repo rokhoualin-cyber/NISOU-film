@@ -11,6 +11,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -20,6 +21,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.example.core.model.IptvError
@@ -75,6 +79,17 @@ sealed class PlaybackUiState {
     ) : PlaybackUiState()
 }
 
+enum class AudioFallbackNotice {
+    SAFE_STEREO,
+    MUTED_FALLBACK
+}
+
+private enum class AudioOutputMode {
+    STANDARD,
+    SAFE_STEREO_PCM,
+    MUTED_VIDEO_ONLY
+}
+
 private enum class StreamTransport {
     OKHTTP,
     NATIVE_HTTP
@@ -88,6 +103,26 @@ private data class StreamAttemptSpec(
     val forceMimeType: Boolean,
     val extraHeaders: Map<String, String> = emptyMap()
 )
+
+internal fun isAudioTrackPlaybackFailure(
+    errorCode: Int,
+    causeClassNames: List<String>,
+    causeMessages: List<String>
+): Boolean {
+    if (errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+    ) {
+        return true
+    }
+    if (causeClassNames.any {
+            it.contains("AudioSink", ignoreCase = true) ||
+                it.contains("AudioTrack", ignoreCase = true)
+        }
+    ) {
+        return true
+    }
+    return causeMessages.any { IptvErrorMapper.isAudioTrackMessage(it) }
+}
 
 /**
  * Single-owner Media3/ExoPlayer controller for one playback session.
@@ -106,6 +141,7 @@ class NisouPlayerController(
     private val onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null,
     private val onPlaybackEnded: (() -> Unit)? = null
 ) {
+    private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var reconnectJob: Job? = null
     private var progressJob: Job? = null
@@ -118,20 +154,43 @@ class NisouPlayerController(
     private var attemptIndex = 0
     private val triedLabels = mutableListOf<String>()
     private val activeClients: MutableList<OkHttpClient> = mutableListOf()
+    private var audioMode: AudioOutputMode = AudioOutputMode.STANDARD
+    private var audioRecoveryStep = 0
+    private val triedAudioTrackIds = mutableSetOf<String>()
     @Volatile
     private var released = false
 
-    val trackSelector = DefaultTrackSelector(context).apply {
-        val params = buildUponParameters()
-            .setMaxVideoSize(Int.MAX_VALUE, settings.qualityPreference.maxHeight)
-            .apply {
-                if (settings.preferArabicAudio) {
-                    setPreferredAudioLanguage("ar")
+    private val mediaAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
+
+    private fun buildTrackSelector(mode: AudioOutputMode): DefaultTrackSelector =
+        DefaultTrackSelector(appContext).apply {
+            val offloadDisabled = AudioOffloadPreferences.Builder()
+                .setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                .build()
+            val builder = buildUponParameters()
+                .setMaxVideoSize(Int.MAX_VALUE, settings.qualityPreference.maxHeight)
+                .setAudioOffloadPreferences(offloadDisabled)
+                .apply {
+                    if (settings.preferArabicAudio) {
+                        setPreferredAudioLanguage("ar")
+                    }
+                    when (mode) {
+                        AudioOutputMode.STANDARD -> Unit
+                        AudioOutputMode.SAFE_STEREO_PCM -> setMaxAudioChannelCount(2)
+                        AudioOutputMode.MUTED_VIDEO_ONLY -> {
+                            setMaxAudioChannelCount(2)
+                            setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                        }
+                    }
                 }
-            }
-            .build()
-        parameters = params
-    }
+            parameters = builder.build()
+        }
+
+    var trackSelector: DefaultTrackSelector = buildTrackSelector(audioMode)
+        private set
 
     private fun buildStreamClient(userAgent: String): OkHttpClient {
         val client = NisouHttpClient.create(
@@ -177,30 +236,55 @@ class NisouPlayerController(
 
     private val primaryClient = buildStreamClient(initialUa)
 
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
-        .setRenderersFactory(
-            DefaultRenderersFactory(context).setExtensionRendererMode(
-                if (settings.hardwareDecoding) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+    @Suppress("DEPRECATION")
+    private fun createExoPlayer(mode: AudioOutputMode, selector: DefaultTrackSelector): ExoPlayer {
+        val renderersFactory = object : DefaultRenderersFactory(appContext) {
+            override fun buildAudioSink(
+                ctx: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                val builder = DefaultAudioSink.Builder(ctx)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(false)
+                if (mode != AudioOutputMode.STANDARD) {
+                    builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                }
+                return builder.build()
+            }
+        }
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+            .setEnableDecoderFallback(true)
+
+        return ExoPlayer.Builder(appContext)
+            .setRenderersFactory(renderersFactory)
+            .setTrackSelector(selector)
+            // Audio focus + becoming-noisy handling (pause on unplugged headphones / incoming calls).
+            .setAudioAttributes(mediaAudioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            // Keep Wi-Fi radio awake during long live TV sessions (WAKE_LOCK is already declared).
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
+                    .build()
             )
-        )
-        .setTrackSelector(trackSelector)
-        // Audio focus + becoming-noisy handling (pause on unplugged headphones / incoming calls).
-        .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
-        .setHandleAudioBecomingNoisy(true)
-        // Keep Wi-Fi radio awake during long live TV sessions (WAKE_LOCK is already declared).
-        .setWakeMode(C.WAKE_MODE_NETWORK)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
-                .build()
-        )
-        .setMediaSourceFactory(
-            DefaultMediaSourceFactory(
-                OkHttpDataSource.Factory(primaryClient).setUserAgent(initialUa)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    OkHttpDataSource.Factory(primaryClient).setUserAgent(initialUa)
+                )
             )
-        )
-        .build()
+            .build()
+    }
+
+    var exoPlayer: ExoPlayer = createExoPlayer(audioMode, trackSelector)
+        private set
+
+    private val _activePlayer = MutableStateFlow(exoPlayer)
+    val activePlayer: StateFlow<ExoPlayer> = _activePlayer.asStateFlow()
+
+    private val _audioFallbackNotice = MutableStateFlow<AudioFallbackNotice?>(null)
+    val audioFallbackNotice: StateFlow<AudioFallbackNotice?> = _audioFallbackNotice.asStateFlow()
 
     private val _playbackState = MutableStateFlow<PlaybackUiState>(PlaybackUiState.Idle)
     val playbackState: StateFlow<PlaybackUiState> = _playbackState.asStateFlow()
@@ -298,15 +382,133 @@ class NisouPlayerController(
         var guard = 0
         while (cursor != null && guard < 8 && causes.none { it === cursor }) {
             causes.add(cursor)
-            cursor = runCatching { cursor?.cause }.getOrNull()
+            cursor = runCatching { cursor.cause }.getOrNull()
             guard++
         }
         return causes
     }
 
+    private fun rebuildPlayerForAudioMode(targetMode: AudioOutputMode) {
+        val old = exoPlayer
+        runCatching { old.removeListener(listener) }
+        runCatching { old.stop() }
+        runCatching { old.release() }
+        audioMode = targetMode
+        val newSelector = buildTrackSelector(targetMode)
+        trackSelector = newSelector
+        val fresh = createExoPlayer(targetMode, newSelector)
+        fresh.addListener(listener)
+        fresh.playWhenReady = false
+        exoPlayer = fresh
+        _activePlayer.value = fresh
+    }
+
+    private fun findAlternateAudioTrack(): TrackOption? = _audioTracks.value
+        .firstOrNull { it.group != null && !it.isSelected && it.id !in triedAudioTrackIds }
+
+    private fun handleAudioTrackFailure(activeSpec: StreamAttemptSpec?, resumePos: Long): Boolean {
+        val item = currentItem ?: return false
+        val spec = activeSpec ?: return false
+
+        // Step 1: Rebuild ExoPlayer with strict stereo 16-bit PCM AudioSink (fixes Thomson TV HAL AC3/5.1/float AudioTrack errors).
+        if (audioMode == AudioOutputMode.STANDARD && audioRecoveryStep < 1) {
+            audioRecoveryStep = 1
+            _audioFallbackNotice.value = AudioFallbackNotice.SAFE_STEREO
+            _playbackState.value = PlaybackUiState.Reconnecting(
+                attempt = 1,
+                maxAttempts = 2,
+                detailLabel = "Stereo PCM"
+            )
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                runCatching { exoPlayer.stop() }
+                delay(380L)
+                if (released) return@launch
+                runCatching {
+                    rebuildPlayerForAudioMode(AudioOutputMode.SAFE_STEREO_PCM)
+                    prepareAttempt(item, spec, resumePos)
+                }.onFailure { publishInitFailure(it) }
+            }
+            return true
+        }
+
+        // Step 2: If another audio track exists on this stream, try switching to it before muting.
+        if (audioMode == AudioOutputMode.SAFE_STEREO_PCM && audioRecoveryStep < 2) {
+            val alt = findAlternateAudioTrack()
+            if (alt != null && alt.group != null) {
+                audioRecoveryStep = 2
+                triedAudioTrackIds.add(alt.id)
+                _audioFallbackNotice.value = AudioFallbackNotice.SAFE_STEREO
+                _playbackState.value = PlaybackUiState.Reconnecting(
+                    attempt = 2,
+                    maxAttempts = 2,
+                    detailLabel = alt.label
+                )
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    runCatching { exoPlayer.stop() }
+                    delay(300L)
+                    if (released) return@launch
+                    runCatching {
+                        selectAudioTrack(alt)
+                        exoPlayer.prepare()
+                        if (resumePos > 0L && !exoPlayer.isCurrentMediaItemLive) {
+                            exoPlayer.seekTo(resumePos)
+                        }
+                        exoPlayer.playWhenReady = true
+                    }.onFailure { publishInitFailure(it) }
+                }
+                return true
+            }
+        }
+
+        // Step 3: Final non-fatal recovery — disable audio track so video continues playing cleanly.
+        if (audioMode != AudioOutputMode.MUTED_VIDEO_ONLY) {
+            audioRecoveryStep = 3
+            _audioFallbackNotice.value = AudioFallbackNotice.MUTED_FALLBACK
+            _playbackState.value = PlaybackUiState.Buffering
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                runCatching { exoPlayer.stop() }
+                delay(280L)
+                if (released) return@launch
+                runCatching {
+                    rebuildPlayerForAudioMode(AudioOutputMode.MUTED_VIDEO_ONLY)
+                    prepareAttempt(item, spec, resumePos)
+                }.onFailure { publishInitFailure(it) }
+            }
+            return true
+        }
+
+        return false
+    }
+
     private fun handlePlayerError(error: PlaybackException) {
         val activeSpec = attemptPlan.getOrNull(attemptIndex)
         val causes = safeCauses(error)
+        val isAudioError = isAudioTrackPlaybackFailure(
+            errorCode = error.errorCode,
+            causeClassNames = causes.map { it.javaClass.name },
+            causeMessages = causes.mapNotNull { it.message }
+        )
+        if (isAudioError) {
+            val resumePos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+            if (handleAudioTrackFailure(activeSpec, resumePos)) {
+                return
+            }
+            val audioDetail = runCatching {
+                RedactedLogger.redactText(error.cause?.localizedMessage ?: error.localizedMessage ?: "Cannot create AudioTrack")
+            }.getOrDefault("Cannot create AudioTrack")
+            val audioErr = IptvError.AudioTrackError(audioDetail)
+            _playbackState.value = PlaybackUiState.Error(
+                code = audioErr.code,
+                message = audioErr.title,
+                suggestion = audioErr.suggestion,
+                triedModes = triedLabels.toList()
+            )
+            return
+        }
+
         val httpEx = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
         // Skip the outer PlaybackException itself and inspect only its cause chain (same as before).
         val rootCause = causes.drop(1).lastOrNull()
@@ -450,7 +652,7 @@ class NisouPlayerController(
             diagJob?.cancel()
             diagJob = scope.launch {
                 val diag = runCatching {
-                    if (onDiagnoseAccount != null) onDiagnoseAccount.invoke(targetItem) else null
+                    onDiagnoseAccount.invoke(targetItem)
                 }.getOrNull()
                 val current = _playbackState.value
                 if (current is PlaybackUiState.Error) {
@@ -487,6 +689,14 @@ class NisouPlayerController(
         reconnectJob?.cancel()
         diagJob?.cancel()
         triedLabels.clear()
+        triedAudioTrackIds.clear()
+        audioRecoveryStep = if (audioMode == AudioOutputMode.SAFE_STEREO_PCM) 1 else 0
+        if (audioMode == AudioOutputMode.MUTED_VIDEO_ONLY) {
+            // Re-enable stereo safe audio on the next fresh load or retry rather than staying permanently muted.
+            rebuildPlayerForAudioMode(AudioOutputMode.SAFE_STEREO_PCM)
+            audioRecoveryStep = 1
+            _audioFallbackNotice.value = AudioFallbackNotice.SAFE_STEREO
+        }
         attemptPlan = emptyList()
         attemptIndex = 0
         _audioTracks.value = emptyList()
@@ -735,7 +945,18 @@ class NisouPlayerController(
 
     fun selectAudioTrack(option: TrackOption) {
         if (released) return
+        if (audioMode == AudioOutputMode.MUTED_VIDEO_ONLY) {
+            val resumePos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+            val item = currentItem
+            val spec = attemptPlan.getOrNull(attemptIndex)
+            rebuildPlayerForAudioMode(AudioOutputMode.SAFE_STEREO_PCM)
+            _audioFallbackNotice.value = AudioFallbackNotice.SAFE_STEREO
+            if (item != null && spec != null) {
+                prepareAttempt(item, spec, resumePos)
+            }
+        }
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
         val group = option.group
         if (group == null) {
             builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)

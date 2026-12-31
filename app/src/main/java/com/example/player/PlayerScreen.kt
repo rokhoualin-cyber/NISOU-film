@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BrightnessMedium
@@ -173,6 +174,8 @@ fun PlayerScreen(
         )
     }
 
+    val activePlayer by controller.activePlayer.collectAsStateWithLifecycle()
+    val audioFallbackNotice by controller.audioFallbackNotice.collectAsStateWithLifecycle()
     val playbackState by controller.playbackState.collectAsStateWithLifecycle()
     val audioTracks by controller.audioTracks.collectAsStateWithLifecycle()
     val subtitleTracks by controller.subtitleTracks.collectAsStateWithLifecycle()
@@ -414,7 +417,7 @@ fun PlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
-                    player = controller.exoPlayer
+                    player = activePlayer
                     subtitleView?.apply {
                         setStyle(
                             CaptionStyleCompat(
@@ -431,12 +434,51 @@ fun PlayerScreen(
                 }
             },
             update = { view ->
-                if (view.player !== controller.exoPlayer) {
-                    view.player = controller.exoPlayer
+                if (view.player !== activePlayer) {
+                    view.player = activePlayer
                 }
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        audioFallbackNotice?.let { notice ->
+            val noticeText = when (notice) {
+                AudioFallbackNotice.SAFE_STEREO -> stringResource(R.string.player_audio_safe_stereo)
+                AudioFallbackNotice.MUTED_FALLBACK -> stringResource(R.string.player_audio_muted_fallback)
+            }
+            val noticeIcon = when (notice) {
+                AudioFallbackNotice.SAFE_STEREO -> Icons.Rounded.Audiotrack
+                AudioFallbackNotice.MUTED_FALLBACK -> Icons.AutoMirrored.Rounded.VolumeOff
+            }
+            val noticeTint = when (notice) {
+                AudioFallbackNotice.SAFE_STEREO -> GoldPrimary
+                AudioFallbackNotice.MUTED_FALLBACK -> StatusWarning
+            }
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.86f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 66.dp, start = 16.dp, end = 16.dp)
+                    .testTag("player_audio_fallback_notice")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(noticeIcon, contentDescription = null, tint = noticeTint, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = noticeText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
         // Buffering / Reconnecting center feedback
         when (val st = playbackState) {
@@ -490,6 +532,8 @@ fun PlayerScreen(
                         "${stringResource(R.string.player_error_account_blocked)} (${diag.status})"
                     diag?.isConnectionsFull == true ->
                         "${stringResource(R.string.player_error_max_conn)} (${diag.activeConnections}/${diag.maxConnections})"
+                    st.code == "AUDIO_TRACK_ERROR" ->
+                        stringResource(R.string.player_error_audio_hint)
                     st.httpStatusCode == 456 || st.httpStatusCode == 458 ->
                         stringResource(R.string.player_error_456_hint)
                     st.httpStatusCode == 401 || st.httpStatusCode == 403 || st.httpStatusCode == 511 ->

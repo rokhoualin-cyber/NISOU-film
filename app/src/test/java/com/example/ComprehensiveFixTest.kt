@@ -27,7 +27,12 @@ import com.example.core.network.StalkerClient
 import com.example.core.network.TvPairingPayload
 import com.example.core.network.TvPairingServer
 import com.example.core.network.XtreamClient
+import androidx.media3.common.PlaybackException
+import com.example.core.model.IptvError
+import com.example.core.network.IptvErrorMapper
 import com.example.core.network.M3uParser
+import com.example.player.isAudioTrackPlaybackFailure
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -575,5 +580,184 @@ class ComprehensiveFixTest {
         } finally {
             dbFile.delete()
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. AudioTrack Failure Detection & Error Classification (Thomson TV Fix)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun audioTrackError_detectedAndNeverMislabeledAsConnectionError() {
+        assertTrue(IptvErrorMapper.isAudioTrackMessage("Cannot create AudioTrack"))
+        assertTrue(IptvErrorMapper.isAudioTrackMessage("AudioTrack init failed 0"))
+        assertTrue(IptvErrorMapper.isAudioTrackMessage("AudioSink initialization failed"))
+        assertFalse(IptvErrorMapper.isAudioTrackMessage("Unable to resolve host"))
+
+        val mapped = IptvErrorMapper.fromThrowable(IllegalStateException("Cannot create AudioTrack"))
+        assertTrue("Expected AudioTrackError but got $mapped", mapped is IptvError.AudioTrackError)
+        assertEquals("AUDIO_TRACK_ERROR", mapped.code)
+        assertFalse(mapped.suggestion.contains("Review your connection details", ignoreCase = true))
+
+        assertTrue(
+            isAudioTrackPlaybackFailure(
+                errorCode = PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                causeClassNames = emptyList(),
+                causeMessages = emptyList()
+            )
+        )
+        assertTrue(
+            isAudioTrackPlaybackFailure(
+                errorCode = PlaybackException.ERROR_CODE_UNSPECIFIED,
+                causeClassNames = listOf("androidx.media3.exoplayer.audio.AudioSink\$InitializationException"),
+                causeMessages = listOf("Cannot create AudioTrack")
+            )
+        )
+        assertFalse(
+            isAudioTrackPlaybackFailure(
+                errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                causeClassNames = listOf("java.net.SocketTimeoutException"),
+                causeMessages = listOf("Read timed out")
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Xtream & Stalker Category/Bouquet Mapping
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun xtreamAndStalkerCategories_mapIdsToRealBouquetNames() {
+        val xtream = XtreamClient(OkHttpClient())
+        val catJson = """
+            [
+              {"category_id":"10","category_name":"AR | beIN SPORTS 4K"},
+              {"category_id":"20","category_name":"FR | CINEMA HD"},
+              {"category_id":"","category_name":"Invalid"}
+            ]
+        """.trimIndent()
+        val catMap = xtream.parseCategoryMapJson(catJson)
+        assertEquals(2, catMap.size)
+        assertEquals("AR | beIN SPORTS 4K", catMap["10"])
+
+        val item = xtream.parseXtreamItem(
+            subscriptionId = 1L,
+            baseUrl = "http://panel.example.com:8080",
+            username = "u",
+            password = "p",
+            obj = JSONObject("""{"stream_id":555,"name":"beIN 1 HD","category_id":"10"}"""),
+            mediaType = MediaType.LIVE,
+            categoryPrefix = "LIVE",
+            categoryMap = catMap
+        )
+        assertNotNull(item)
+        assertEquals("AR | beIN SPORTS 4K", item!!.category)
+        assertEquals("SPORTS", item.sectionTag)
+        assertEquals("AR", item.languageTag)
+
+        // Fallback to category_ids array if category_id is absent
+        val itemFromArray = xtream.parseXtreamItem(
+            subscriptionId = 1L,
+            baseUrl = "http://panel.example.com:8080",
+            username = "u",
+            password = "p",
+            obj = JSONObject("""{"stream_id":556,"name":"Canal+ Cinema","category_ids":["20"]}"""),
+            mediaType = MediaType.LIVE,
+            categoryPrefix = "LIVE",
+            categoryMap = catMap
+        )
+        assertEquals("FR | CINEMA HD", itemFromArray?.category)
+
+        // Stalker genre map skips "*" / "All"
+        val stalker = StalkerClient(OkHttpClient())
+        val stalkerMap = stalker.parseStalkerCategoryMapJson(
+            """{"js":[{"id":"*","title":"All"},{"id":"5","title":"OSN Movies"},{"id":"7","name":"Kids"}]}"""
+        )
+        assertEquals(2, stalkerMap.size)
+        assertEquals("OSN Movies", stalkerMap["5"])
+        assertEquals("Kids", stalkerMap["7"])
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. DB-Backed Bouquets Aggregation, Filtering & Safe Placeholder Backfill
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun mediaDbAndRepo_bouquetsAggregateAllRowsAndBackfillPlaceholdersSafely() = runBlocking {
+        val subId = 77L
+        val dao = dbManager.databaseFor(subId).mediaItemDao()
+        val categories = listOf("ARABIC", "CINEMA", "DOCS", "KIDS", "SPORTS")
+        val items = mutableListOf<MediaItemEntity>()
+        for (catIdx in categories.indices) {
+            val cat = categories[catIdx]
+            for (i in 1..40) {
+                // Prefix titles alphabetically so SPORTS lands well past page 1 (items 161..200)!
+                items.add(
+                    MediaItemEntity(
+                        id = "${cat}_$i",
+                        title = "${('A' + catIdx)}_Channel_$i",
+                        streamUrl = "http://stream.example.com/$cat/$i.ts",
+                        category = cat,
+                        sectionTag = if (cat == "SPORTS") "SPORTS" else "LIVE_TV",
+                        languageTag = "INT",
+                        mediaType = MediaType.LIVE.name,
+                        isFavorite = cat == "SPORTS" && i <= 3
+                    )
+                )
+            }
+        }
+        dao.insertAllIgnore(items)
+
+        val repo = MediaRepository(dbManager)
+        val bouquetState = repo.observeBouquetsForSection(subId, AppSection.LIVE_TV).first()
+        assertEquals(200, bouquetState.totalCount)
+        assertEquals(3, bouquetState.favoriteCount)
+        assertEquals(categories, bouquetState.categories.map { it.category })
+        assertTrue(bouquetState.categories.all { it.itemCount == 40 })
+
+        // Filtered PagingSource queries SQLite directly and returns all 40 SPORTS rows
+        val filteredSource = dao.pagingByMediaTypeFiltered(MediaType.LIVE.name, "SPORTS", false)
+        val loadRes = filteredSource.load(
+            PagingSource.LoadParams.Refresh(key = null, loadSize = 100, placeholdersEnabled = false)
+        )
+        assertTrue(loadRes is PagingSource.LoadResult.Page)
+        assertEquals(40, (loadRes as PagingSource.LoadResult.Page).data.size)
+
+        // Safe placeholder backfill upgrades category="LIVE" without losing favorites or progress
+        dao.insertAllIgnore(
+            listOf(
+                MediaItemEntity(
+                    id = "legacy_1",
+                    title = "beIN Sports 1",
+                    streamUrl = "http://stream.example.com/bein1.ts",
+                    category = "LIVE",
+                    sectionTag = "LIVE_TV",
+                    languageTag = "INT",
+                    mediaType = MediaType.LIVE.name,
+                    isFavorite = true,
+                    resumePositionMs = 42_000L
+                )
+            )
+        )
+        dao.upsertBatchPreservingUserData(
+            listOf(
+                MediaItemEntity(
+                    id = "legacy_1",
+                    title = "beIN Sports 1",
+                    streamUrl = "http://stream.example.com/bein1.ts",
+                    category = "AR | beIN SPORTS 4K",
+                    sectionTag = "SPORTS",
+                    languageTag = "AR",
+                    mediaType = MediaType.LIVE.name,
+                    isFavorite = false,
+                    resumePositionMs = 0L
+                )
+            )
+        )
+        val upgraded = dao.getById("legacy_1")!!
+        assertEquals("AR | beIN SPORTS 4K", upgraded.category)
+        assertEquals("SPORTS", upgraded.sectionTag)
+        assertEquals("AR", upgraded.languageTag)
+        assertTrue("Favorite must be preserved during category backfill", upgraded.isFavorite)
+        assertEquals(42_000L, upgraded.resumePositionMs)
     }
 }

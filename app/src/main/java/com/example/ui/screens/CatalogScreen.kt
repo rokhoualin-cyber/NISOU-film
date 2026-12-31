@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import com.example.R
+import com.example.core.data.CATALOG_BOUQUET_ALL
+import com.example.core.data.CATALOG_BOUQUET_FAV
+import com.example.core.data.SectionBouquetsState
 import com.example.core.model.AppSection
 import com.example.core.model.BuiltInSubscription
 import com.example.core.model.MediaItemUi
@@ -40,9 +43,6 @@ import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.RoyalHighlight
 import com.example.ui.theme.SilverBright
-
-private const val FILTER_ALL = "__ALL__"
-private const val FILTER_FAV = "__FAV__"
 
 private fun sectionVisualSpec(section: AppSection): Pair<Int, Color> = when (section) {
     AppSection.LIVE_TV -> R.drawable.img_royal_arena to EmeraldGlow
@@ -79,6 +79,9 @@ fun CatalogScreen(
     section: AppSection,
     activeSubscription: SubscriptionSummary?,
     pagedItems: LazyPagingItems<MediaItemUi>,
+    bouquetsState: SectionBouquetsState = SectionBouquetsState(),
+    selectedBouquetKey: String = CATALOG_BOUQUET_ALL,
+    onSelectBouquet: (String) -> Unit = {},
     isSyncing: Boolean,
     onRefreshSection: () -> Unit,
     onGoToSubscriptions: () -> Unit,
@@ -93,44 +96,47 @@ fun CatalogScreen(
     val canSync = section !in setOf(
         AppSection.FAVORITES, AppSection.HISTORY, AppSection.CONTINUE_WATCHING, AppSection.DOWNLOADS
     )
-    var selectedBouquetKey by remember(section) { mutableStateOf(FILTER_ALL) }
-    var selectedItemId by remember(section) { mutableStateOf<String?>(null) }
+    var selectedItemId by remember(section, selectedBouquetKey) { mutableStateOf<String?>(null) }
 
     val snapshotItems = pagedItems.itemSnapshotList.items
     val allLabel = stringResource(R.string.filter_all)
     val favLabel = stringResource(R.string.filter_favorites)
 
-    val bouquets = remember(snapshotItems, allLabel, favLabel) {
+    val bouquets = remember(bouquetsState, snapshotItems, allLabel, favLabel) {
         val list = mutableListOf<BouquetOption>()
-        list.add(BouquetOption(FILTER_ALL, allLabel, snapshotItems.size))
-        val favCount = snapshotItems.count { it.isFavorite }
-        if (favCount > 0) {
-            list.add(BouquetOption(FILTER_FAV, favLabel, favCount))
-        }
-        snapshotItems
-            .groupBy { it.category.trim().ifBlank { it.sectionTag.ifBlank { section.name } } }
-            .entries
-            .forEach { (cat, items) ->
-                list.add(BouquetOption(cat, cat, items.size))
+        if (bouquetsState.totalCount > 0 || bouquetsState.categories.isNotEmpty()) {
+            list.add(BouquetOption(CATALOG_BOUQUET_ALL, allLabel, bouquetsState.totalCount))
+            if (bouquetsState.favoriteCount > 0) {
+                list.add(BouquetOption(CATALOG_BOUQUET_FAV, favLabel, bouquetsState.favoriteCount))
             }
+            bouquetsState.categories.forEach { row ->
+                list.add(BouquetOption(row.category, row.category, row.itemCount))
+            }
+        } else {
+            list.add(BouquetOption(CATALOG_BOUQUET_ALL, allLabel, snapshotItems.size))
+            val favCount = snapshotItems.count { it.isFavorite }
+            if (favCount > 0) {
+                list.add(BouquetOption(CATALOG_BOUQUET_FAV, favLabel, favCount))
+            }
+            snapshotItems
+                .groupBy { it.category.trim().ifBlank { it.sectionTag.ifBlank { section.name } } }
+                .entries
+                .forEach { (cat, items) ->
+                    list.add(BouquetOption(cat, cat, items.size))
+                }
+        }
         list
     }
 
     val effectiveBouquetKey = remember(bouquets, selectedBouquetKey) {
-        if (bouquets.any { it.key == selectedBouquetKey }) selectedBouquetKey else FILTER_ALL
+        if (bouquets.any { it.key == selectedBouquetKey }) selectedBouquetKey else CATALOG_BOUQUET_ALL
     }
-    val selectedBouquetLabel = bouquets.firstOrNull { it.key == effectiveBouquetKey }?.label ?: allLabel
+    val selectedBouquet = bouquets.firstOrNull { it.key == effectiveBouquetKey }
+    val selectedBouquetLabel = selectedBouquet?.label ?: allLabel
+    val selectedBouquetCount = selectedBouquet?.count ?: snapshotItems.size
 
-    val filteredItems = remember(snapshotItems, effectiveBouquetKey) {
-        when (effectiveBouquetKey) {
-            FILTER_ALL -> snapshotItems
-            FILTER_FAV -> snapshotItems.filter { it.isFavorite }
-            else -> snapshotItems.filter {
-                val cat = it.category.trim().ifBlank { it.sectionTag.ifBlank { section.name } }
-                cat.equals(effectiveBouquetKey, ignoreCase = true)
-            }
-        }
-    }
+    // SQLite PagingSource already filters by bouquet/favorites directly in the database.
+    val filteredItems = snapshotItems
 
     val selectedItem = remember(filteredItems, selectedItemId) {
         filteredItems.firstOrNull { it.id == selectedItemId } ?: filteredItems.firstOrNull()
@@ -165,8 +171,10 @@ fun CatalogScreen(
             return@Column
         }
 
-        val isEmpty = pagedItems.itemCount == 0 && pagedItems.loadState.refresh !is LoadState.Loading
-        if (isEmpty) {
+        val isEntireSectionEmpty = bouquetsState.totalCount == 0 &&
+            pagedItems.itemCount == 0 &&
+            pagedItems.loadState.refresh !is LoadState.Loading
+        if (isEntireSectionEmpty) {
             val emptyDesc = when (section) {
                 AppSection.FAVORITES -> stringResource(R.string.empty_favorites_desc)
                 AppSection.HISTORY -> stringResource(R.string.empty_history_desc)
@@ -184,10 +192,36 @@ fun CatalogScreen(
             return@Column
         }
 
+        // Always-visible horizontal Bouquets bar at the top for instant D-pad / touch navigation
+        BouquetsHorizontalBar(
+            bouquets = bouquets,
+            selectedKey = effectiveBouquetKey,
+            contentLayoutDirection = contentLayoutDirection,
+            onSelect = { key ->
+                onSelectBouquet(key)
+                selectedItemId = null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 10.dp, top = 8.dp)
+        )
+
+        if (filteredItems.isEmpty() && pagedItems.loadState.refresh !is LoadState.Loading && effectiveBouquetKey != CATALOG_BOUQUET_ALL) {
+            EmptyStatePanel(
+                title = selectedBouquetLabel,
+                description = stringResource(R.string.empty_section_desc),
+                actionLabel = stringResource(R.string.bouquet_empty_reset),
+                onAction = { onSelectBouquet(CATALOG_BOUQUET_ALL) },
+                artworkRes = headerArt
+            )
+            return@Column
+        }
+
         // Physical LTR shell guarantees TV preview screen stays on the LEFT side across AR/FR/EN
         BoxWithConstraints(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .weight(1f)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             val isWide = maxWidth >= 600.dp
@@ -222,6 +256,7 @@ fun CatalogScreen(
                             items = filteredItems,
                             selectedItemId = selectedItem?.id,
                             bouquetLabel = selectedBouquetLabel,
+                            totalCount = selectedBouquetCount,
                             contentLayoutDirection = contentLayoutDirection,
                             bottomPaddingDp = 24,
                             onPreviewOrPlay = handleItemTap,
@@ -239,7 +274,7 @@ fun CatalogScreen(
                             contentLayoutDirection = contentLayoutDirection,
                             bottomPaddingDp = 24,
                             onSelect = { key ->
-                                selectedBouquetKey = key
+                                onSelectBouquet(key)
                                 selectedItemId = null
                             },
                             modifier = Modifier
@@ -280,6 +315,7 @@ fun CatalogScreen(
                                 items = filteredItems,
                                 selectedItemId = selectedItem?.id,
                                 bouquetLabel = selectedBouquetLabel,
+                                totalCount = selectedBouquetCount,
                                 contentLayoutDirection = contentLayoutDirection,
                                 bottomPaddingDp = 124,
                                 isCompact = true,
@@ -298,7 +334,7 @@ fun CatalogScreen(
                                 contentLayoutDirection = contentLayoutDirection,
                                 bottomPaddingDp = 124,
                                 onSelect = { key ->
-                                    selectedBouquetKey = key
+                                    onSelectBouquet(key)
                                     selectedItemId = null
                                 },
                                 modifier = Modifier

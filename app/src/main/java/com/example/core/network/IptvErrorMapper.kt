@@ -144,8 +144,21 @@ object IptvErrorMapper {
         return (base * (1L shl attemptIndex.coerceIn(0, 2))).coerceAtMost(5000L)
     }
 
-    fun fromThrowable(t: Throwable): IptvError = when (t) {
-        is SocketTimeoutException -> {
+    fun isAudioTrackMessage(message: String?): Boolean {
+        val msg = message?.lowercase().orEmpty()
+        if (msg.isEmpty()) return false
+        return "cannot create audiotrack" in msg ||
+            "audiotrack init failed" in msg ||
+            "audiotrack write failed" in msg ||
+            "audio track init failed" in msg ||
+            "audiosink initialization" in msg ||
+            ("audiotrack" in msg && ("failed" in msg || "error" in msg || "exception" in msg || "cannot" in msg))
+    }
+
+    fun fromThrowable(t: Throwable): IptvError = when {
+        isAudioTrackMessage(t.message) || t.javaClass.name.contains("AudioSink", ignoreCase = true) ->
+            IptvError.AudioTrackError(t.message?.takeIf { it.isNotBlank() })
+        t is SocketTimeoutException -> {
             val msg = t.message?.lowercase().orEmpty()
             if ("connect" in msg || "failed to connect" in msg) {
                 IptvError.ConnectTimeout()
@@ -153,7 +166,7 @@ object IptvErrorMapper {
                 IptvError.SocketTimeout()
             }
         }
-        is UnknownHostException -> {
+        t is UnknownHostException -> {
             val rawMsg = t.message?.trim().orEmpty()
             val clean = if (rawMsg.isEmpty()) {
                 "Domain DNS failure: could not resolve hostname."
@@ -166,7 +179,7 @@ object IptvErrorMapper {
             }
             IptvError.DnsFailure(clean)
         }
-        is SSLHandshakeException, is SSLException -> {
+        t is SSLHandshakeException || t is SSLException -> {
             val raw = generateSequence<Throwable>(t) { it.cause }
                 .mapNotNull { it.message }
                 .joinToString(" | ")
@@ -190,7 +203,7 @@ object IptvErrorMapper {
             }
             IptvError.TlsError(detail)
         }
-        is ConnectException -> {
+        t is ConnectException -> {
             val msg = t.message?.lowercase().orEmpty()
             if ("refused" in msg || "econnrefused" in msg) {
                 IptvError.ConnectionRefused()
@@ -200,8 +213,8 @@ object IptvErrorMapper {
                 IptvError.ServerUnavailable(t.message ?: "Connection failed.")
             }
         }
-        is EOFException -> IptvError.ConnectionReset()
-        is SocketException -> {
+        t is EOFException -> IptvError.ConnectionReset()
+        t is SocketException -> {
             val msg = t.message?.lowercase().orEmpty()
             when {
                 "reset" in msg || "broken pipe" in msg || "aborted" in msg -> IptvError.ConnectionReset()
@@ -209,7 +222,7 @@ object IptvErrorMapper {
                 else -> IptvError.ServerUnavailable(t.message ?: "Socket error.")
             }
         }
-        is IOException -> {
+        t is IOException -> {
             val msg = t.message?.lowercase().orEmpty()
             when {
                 "connect timed out" in msg -> IptvError.ConnectTimeout()

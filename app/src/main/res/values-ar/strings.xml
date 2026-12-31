@@ -77,6 +77,11 @@
     <string name="player_diag_checking">جاري فحص حالة الحساب من واجهة المزوّد…</string>
     <string name="player_format_label">صيغة البث</string>
     <string name="player_ua_label">معرّف المشغّل (User-Agent)</string>
+    <string name="player_audio_safe_stereo">تم تفعيل وضع الصوت الستيريو الآمن للتوافق مع التلفاز</string>
+    <string name="player_audio_muted_fallback">يعمل الفيديو بدون صوت (تعذّر تهيئة مخرج الصوت AudioTrack)</string>
+    <string name="player_error_audio_hint">تعذّر على مخرج الصوت في التلفاز تشغيل هذا البث. جرّب ضبط صوت التلفاز على PCM / Stereo أو إغلاق التطبيقات الصوتية الأخرى أو اختيار مسار صوت آخر.</string>
+    <string name="bouquets_row_label">الباقات</string>
+    <string name="bouquet_empty_reset">عرض كل العناصر</string>
 
     <!-- Settings -->
     <string name="set_language">اللغة</string>

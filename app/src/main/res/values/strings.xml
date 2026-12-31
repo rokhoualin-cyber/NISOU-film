@@ -77,6 +77,11 @@
     <string name="player_diag_checking">Checking account status from panel API…</string>
     <string name="player_format_label">Stream Format</string>
     <string name="player_ua_label">Player User-Agent</string>
+    <string name="player_audio_safe_stereo">Safe stereo audio mode enabled for TV compatibility</string>
+    <string name="player_audio_muted_fallback">Video playing without audio (TV AudioTrack unavailable)</string>
+    <string name="player_error_audio_hint">The TV audio output could not initialize for this stream. Try switching TV sound output to PCM/Stereo, closing other media apps, or selecting another audio track.</string>
+    <string name="bouquets_row_label">Bouquets</string>
+    <string name="bouquet_empty_reset">Show all items</string>
 
     <!-- Settings -->
     <string name="set_language">Language</string>

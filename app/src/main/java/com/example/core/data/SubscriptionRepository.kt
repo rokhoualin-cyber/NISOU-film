@@ -359,7 +359,7 @@ class SubscriptionRepository(
         var allPagesCompleted = true
 
         suspend fun insertBatch(batch: List<MediaItemUi>) {
-            if (batch.isNotEmpty()) mediaDao.insertAllIgnore(batch.map { it.toEntity() })
+            if (batch.isNotEmpty()) mediaDao.upsertBatchPreservingUserData(batch.map { it.toEntity() })
         }
 
         when (summary.type) {
@@ -679,7 +679,7 @@ class SubscriptionRepository(
         try {
         val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
         suspend fun insertBatch(batch: List<MediaItemUi>) {
-            if (batch.isNotEmpty()) mediaDao.insertAllIgnore(batch.map { it.toEntity() })
+            if (batch.isNotEmpty()) mediaDao.upsertBatchPreservingUserData(batch.map { it.toEntity() })
         }
         val (emittedCount, error) = when (summary.type) {
             ProtocolType.XTREAM -> {

@@ -77,6 +77,11 @@
     <string name="player_diag_checking">Vérification du statut du compte via l\'API…</string>
     <string name="player_format_label">Format du flux</string>
     <string name="player_ua_label">User-Agent du lecteur</string>
+    <string name="player_audio_safe_stereo">Mode audio stéréo sécurisé activé pour compatibilité TV</string>
+    <string name="player_audio_muted_fallback">Vidéo en lecture sans audio (AudioTrack indisponible)</string>
+    <string name="player_error_audio_hint">La sortie audio du téléviseur n\'a pas pu s\'initialiser. Passez le son TV en PCM / Stéréo, fermez les autres applications média ou changez de piste audio.</string>
+    <string name="bouquets_row_label">Bouquets</string>
+    <string name="bouquet_empty_reset">Afficher tout</string>
 
     <!-- Settings -->
     <string name="set_language">Langue</string>

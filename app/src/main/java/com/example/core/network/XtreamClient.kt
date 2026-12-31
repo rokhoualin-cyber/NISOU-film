@@ -305,6 +305,18 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             ?.build()?.toString()
             ?: return XtreamStreamSyncResult(0, false, IptvError.InvalidUrl("Invalid Xtream endpoint"))
 
+        val categoryAction = when (action) {
+            "get_live_streams" -> "get_live_categories"
+            "get_vod_streams" -> "get_vod_categories"
+            "get_series" -> "get_series_categories"
+            else -> null
+        }
+        val categoryMap = if (categoryAction != null) {
+            fetchCategoryMap(base, username, password, categoryAction)
+        } else {
+            emptyMap()
+        }
+
         val effectiveBatchSize = batchSize.coerceIn(50, 1000)
         var lastError: IptvError? = null
         var emittedTotal = 0
@@ -351,7 +363,8 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                             password = password,
                             obj = obj,
                             mediaType = mediaType,
-                            categoryPrefix = categoryPrefix
+                            categoryPrefix = categoryPrefix,
+                            categoryMap = categoryMap
                         ) ?: return@streamJsonArrayObjects
                         batch.add(item)
                         emittedThisAttempt++
@@ -411,14 +424,31 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         )
     }
 
-    private fun parseXtreamItem(
+    private fun fetchCategoryMap(
+        baseUrl: String,
+        username: String,
+        password: String,
+        categoryAction: String
+    ): Map<String, String> {
+        val catUrl = "$baseUrl/player_api.php".toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("username", username)
+            ?.addQueryParameter("password", password)
+            ?.addQueryParameter("action", categoryAction)
+            ?.build()?.toString() ?: return emptyMap()
+        val (body, err) = executeGet(catUrl)
+        if (err != null || body.isNullOrBlank()) return emptyMap()
+        return parseCategoryMapJson(body)
+    }
+
+    internal fun parseXtreamItem(
         subscriptionId: Long,
         baseUrl: String,
         username: String,
         password: String,
         obj: JSONObject,
         mediaType: MediaType,
-        categoryPrefix: String
+        categoryPrefix: String,
+        categoryMap: Map<String, String> = emptyMap()
     ): MediaItemUi? {
         val name = obj.optString("name").ifBlank { obj.optString("title") }.trim()
         if (name.isEmpty()) return null
@@ -428,7 +458,17 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             if (mediaType == MediaType.LIVE) "m3u8" else "mp4"
         }.trim()
         val logo = obj.optString("stream_icon").ifBlank { obj.optString("cover") }
-        val catId = obj.optString("category_name").ifBlank { categoryPrefix }
+        val categoryId = obj.optString("category_id").trim()
+        val catId = obj.optString("category_name").trim()
+            .ifBlank { categoryMap[categoryId].orEmpty() }
+            .ifBlank {
+                obj.optJSONArray("category_ids")?.let { arr ->
+                    (0 until arr.length()).firstNotNullOfOrNull { idx ->
+                        categoryMap[arr.optString(idx).trim()]?.takeIf { it.isNotBlank() }
+                    }
+                }.orEmpty()
+            }
+            .ifBlank { categoryPrefix }
         val streamUrl = buildStreamUrl(
             baseUrl = baseUrl,
             mediaType = mediaType,
@@ -456,6 +496,20 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             allowsDownload = mediaType == MediaType.MOVIE && (ext == "mp4" || ext == "mkv")
         )
     }
+
+    internal fun parseCategoryMapJson(rawJson: String): Map<String, String> = runCatching {
+        val arr = JSONArray(rawJson)
+        val map = LinkedHashMap<String, String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("category_id").ifBlank { obj.optString("id") }.trim()
+            val name = obj.optString("category_name").ifBlank { obj.optString("name") }.trim()
+            if (id.isNotEmpty() && name.isNotEmpty()) {
+                map[id] = name
+            }
+        }
+        map
+    }.getOrDefault(emptyMap())
 
     suspend fun fetchSeriesInfo(
         subscriptionId: Long,

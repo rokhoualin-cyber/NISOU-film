@@ -10,7 +10,13 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+
+data class CategoryCountRow(
+    val category: String,
+    val itemCount: Int
+)
 
 @Entity(
     tableName = "media_items",
@@ -44,6 +50,37 @@ data class MediaItemEntity(
 interface MediaItemDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(items: List<MediaItemEntity>)
+
+    @Query(
+        """
+        UPDATE media_items
+        SET category = :category, sectionTag = :sectionTag, languageTag = :languageTag
+        WHERE id = :id AND category IN ('', 'LIVE', 'MOVIES', 'SERIES', 'STALKER')
+        """
+    )
+    suspend fun backfillCategoryIfPlaceholder(
+        id: String,
+        category: String,
+        sectionTag: String,
+        languageTag: String
+    )
+
+    @Transaction
+    suspend fun upsertBatchPreservingUserData(items: List<MediaItemEntity>) {
+        if (items.isEmpty()) return
+        insertAllIgnore(items)
+        items.forEach { item ->
+            val cat = item.category.trim()
+            if (cat.isNotEmpty() && cat !in PLACEHOLDER_CATEGORIES) {
+                backfillCategoryIfPlaceholder(
+                    id = item.id,
+                    category = cat,
+                    sectionTag = item.sectionTag,
+                    languageTag = item.languageTag
+                )
+            }
+        }
+    }
 
     @Query("SELECT COUNT(*) FROM media_items WHERE mediaType = :mediaType")
     suspend fun countByType(mediaType: String): Int
@@ -85,23 +122,83 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_items WHERE sectionTag = :section ORDER BY isFavorite DESC, title ASC")
     fun pagingBySection(section: String): PagingSource<Int, MediaItemEntity>
 
+    @Query("SELECT * FROM media_items WHERE sectionTag = :section AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY isFavorite DESC, title ASC")
+    fun pagingBySectionFiltered(section: String, category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE mediaType = :type ORDER BY isFavorite DESC, title ASC")
     fun pagingByMediaType(type: String): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE mediaType = :type AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY isFavorite DESC, title ASC")
+    fun pagingByMediaTypeFiltered(type: String, category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
 
     @Query("SELECT * FROM media_items WHERE languageTag = :lang ORDER BY isFavorite DESC, title ASC")
     fun pagingByLanguage(lang: String): PagingSource<Int, MediaItemEntity>
 
+    @Query("SELECT * FROM media_items WHERE languageTag = :lang AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY isFavorite DESC, title ASC")
+    fun pagingByLanguageFiltered(lang: String, category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE isFavorite = 1 ORDER BY title ASC")
     fun pagingFavorites(): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE isFavorite = 1 AND (:category = '' OR TRIM(category) = :category) ORDER BY title ASC")
+    fun pagingFavoritesFiltered(category: String): PagingSource<Int, MediaItemEntity>
 
     @Query("SELECT * FROM media_items WHERE lastWatchedMs > 0 ORDER BY lastWatchedMs DESC")
     fun pagingHistory(): PagingSource<Int, MediaItemEntity>
 
+    @Query("SELECT * FROM media_items WHERE lastWatchedMs > 0 AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY lastWatchedMs DESC")
+    fun pagingHistoryFiltered(category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE resumePositionMs > 0 AND mediaType != 'LIVE' ORDER BY lastWatchedMs DESC")
     fun pagingContinueWatching(): PagingSource<Int, MediaItemEntity>
 
+    @Query("SELECT * FROM media_items WHERE resumePositionMs > 0 AND mediaType != 'LIVE' AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY lastWatchedMs DESC")
+    fun pagingContinueWatchingFiltered(category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE allowsDownload = 1 ORDER BY title ASC")
     fun pagingDownloadable(): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE allowsDownload = 1 AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY title ASC")
+    fun pagingDownloadableFiltered(category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE mediaType = :type GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeCategoriesByMediaType(type: String): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE mediaType = :type AND isFavorite = 1")
+    fun observeFavoriteCountByMediaType(type: String): Flow<Int>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE sectionTag = :section GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeCategoriesBySection(section: String): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE sectionTag = :section AND isFavorite = 1")
+    fun observeFavoriteCountBySection(section: String): Flow<Int>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE languageTag = :lang GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeCategoriesByLanguage(lang: String): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE languageTag = :lang AND isFavorite = 1")
+    fun observeFavoriteCountByLanguage(lang: String): Flow<Int>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE isFavorite = 1 GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeFavoriteCategories(): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE lastWatchedMs > 0 GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeHistoryCategories(): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE lastWatchedMs > 0 AND isFavorite = 1")
+    fun observeFavoriteCountInHistory(): Flow<Int>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE resumePositionMs > 0 AND mediaType != 'LIVE' GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeContinueCategories(): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE resumePositionMs > 0 AND mediaType != 'LIVE' AND isFavorite = 1")
+    fun observeFavoriteCountInContinue(): Flow<Int>
+
+    @Query("SELECT TRIM(category) AS category, COUNT(*) AS itemCount FROM media_items WHERE allowsDownload = 1 GROUP BY TRIM(category) ORDER BY TRIM(category) COLLATE NOCASE ASC")
+    fun observeDownloadCategories(): Flow<List<CategoryCountRow>>
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE allowsDownload = 1 AND isFavorite = 1")
+    fun observeFavoriteCountInDownloads(): Flow<Int>
 
     @Query("SELECT * FROM media_items ORDER BY isFavorite DESC, lastWatchedMs DESC LIMIT :limit")
     fun observeRecentOrFeatured(limit: Int = 20): Flow<List<MediaItemEntity>>
@@ -186,3 +283,5 @@ interface MediaItemDao {
 abstract class SubscriptionMediaDatabase : RoomDatabase() {
     abstract fun mediaItemDao(): MediaItemDao
 }
+
+private val PLACEHOLDER_CATEGORIES = setOf("LIVE", "MOVIES", "SERIES", "STALKER")

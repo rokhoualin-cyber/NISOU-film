@@ -159,6 +159,8 @@ fun NisouAppRoot(
     val testingDnsSubId by viewModel.testingDnsSubId.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val catalogBouquetsState by viewModel.catalogBouquetsState.collectAsStateWithLifecycle()
+    val selectedCatalogBouquet by viewModel.selectedCatalogBouquet.collectAsStateWithLifecycle()
     val pagedItems = viewModel.pagedSectionItems.collectAsLazyPagingItems()
 
     var lastVoiceFeedback by remember { mutableStateOf<String?>(null) }
@@ -355,6 +357,9 @@ fun NisouAppRoot(
                     section = sec,
                     activeSubscription = activeSub,
                     pagedItems = pagedItems,
+                    bouquetsState = catalogBouquetsState,
+                    selectedBouquetKey = selectedCatalogBouquet,
+                    onSelectBouquet = viewModel::selectCatalogBouquet,
                     isSyncing = isSyncing,
                     onRefreshSection = { viewModel.syncSectionOnDemand(sec) },
                     onGoToSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) },

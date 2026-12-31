@@ -389,6 +389,13 @@ class StalkerClient(private val httpClient: OkHttpClient) {
             return res
         }
 
+        val categoryAction = if (stalkerType == "itv") "get_genres" else "get_categories"
+        val categoryMap = runCatching {
+            val catUrl = "$endpoint?type=$stalkerType&action=$categoryAction&JsHttpRequest=1-xml"
+            val (catBody, catErr) = getWithTokenRefresh(catUrl)
+            if (catErr == null && !catBody.isNullOrBlank()) parseStalkerCategoryMapJson(catBody) else emptyMap()
+        }.getOrDefault(emptyMap())
+
         // For Live TV, attempt get_all_channels first; if it reports total_items > received or
         // fails/returns empty, follow get_ordered_list pagination until completion.
         var totalExpected: Int? = null
@@ -407,7 +414,7 @@ class StalkerClient(private val httpClient: OkHttpClient) {
                         val obj = dataArray.optJSONObject(i) ?: continue
                         val rawId = obj.optString("id").ifBlank { "${obj.optString("name")}|${obj.optString("cmd")}" }
                         if (!seenIds.add(rawId)) continue
-                        val item = parseStalkerItem(subscriptionId, obj, rawId, mediaType, categoryPrefix) ?: continue
+                        val item = parseStalkerItem(subscriptionId, obj, rawId, mediaType, categoryPrefix, categoryMap) ?: continue
                         batch.add(item)
                         emittedTotal++
                         if (batch.size >= effectiveBatch) flushBatch()
@@ -456,7 +463,7 @@ class StalkerClient(private val httpClient: OkHttpClient) {
                 val obj = dataArray.optJSONObject(i) ?: continue
                 val rawId = obj.optString("id").ifBlank { "${obj.optString("name")}|${obj.optString("cmd")}" }
                 if (!seenIds.add(rawId)) continue
-                val item = parseStalkerItem(subscriptionId, obj, rawId, mediaType, categoryPrefix) ?: continue
+                val item = parseStalkerItem(subscriptionId, obj, rawId, mediaType, categoryPrefix, categoryMap) ?: continue
                 batch.add(item)
                 emittedTotal++
                 addedThisPage++
@@ -483,18 +490,38 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         )
     }
 
+    internal fun parseStalkerCategoryMapJson(rawJson: String): Map<String, String> = runCatching {
+        val arr = JSONObject(rawJson).optJSONArray("js") ?: return@runCatching emptyMap()
+        val map = LinkedHashMap<String, String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            val title = obj.optString("title").ifBlank { obj.optString("name") }.trim()
+            if (id.isNotEmpty() && title.isNotEmpty() && !title.equals("all", ignoreCase = true) && id != "*") {
+                map[id] = title
+            }
+        }
+        map
+    }.getOrDefault(emptyMap())
+
     private fun parseStalkerItem(
         subscriptionId: Long,
         obj: JSONObject,
         rawId: String,
         mediaType: MediaType,
-        categoryPrefix: String
+        categoryPrefix: String,
+        categoryMap: Map<String, String> = emptyMap()
     ): MediaItemUi? {
         val name = obj.optString("name").ifBlank { obj.optString("o_name") }.trim()
         val cmd = obj.optString("cmd").replace(Regex("^ffrt\\s+|^ffmpeg\\s+"), "").trim()
         if (name.isEmpty() || cmd.isEmpty()) return null
         val logo = obj.optString("logo").ifBlank { obj.optString("screenshot_uri") }
-        val category = obj.optString("category_name").ifBlank { categoryPrefix }
+        val category = obj.optString("category_name").trim()
+            .ifBlank { obj.optString("genre_name").trim() }
+            .ifBlank { categoryMap[obj.optString("tv_genre_id").trim()].orEmpty() }
+            .ifBlank { categoryMap[obj.optString("category_id").trim()].orEmpty() }
+            .ifBlank { categoryMap[obj.optString("genre_id").trim()].orEmpty() }
+            .ifBlank { categoryPrefix }
         val section = M3uParser.inferSectionTag(category, name, mediaType)
         val lang = M3uParser.inferLanguageTag(category, name)
         val year = obj.optString("year").take(4).toIntOrNull()

@@ -163,6 +163,11 @@ sealed class IptvError(
         reason,
         "Enter a valid http:// or https:// URL (with optional port, e.g. http://panel.example:8080)."
     )
+    class AudioTrackError(detail: String? = null) : IptvError(
+        "AUDIO_TRACK_ERROR",
+        detail ?: "Device audio output could not be initialized.",
+        "This TV audio output rejected the stream's audio format. Switch to stereo/PCM in your TV sound settings or choose another audio track."
+    )
     class Unknown(message: String) : IptvError(
         "UNKNOWN",
         message,

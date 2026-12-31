@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -351,6 +353,111 @@ internal fun TvPreviewPane(
 }
 
 /**
+ * Visible horizontal row of Bouquets / Categories placed across the top of CatalogScreen so
+ * both Android TV remotes (D-pad Left/Right) and phone users can immediately see and pick any bouquet.
+ */
+@Composable
+internal fun BouquetsHorizontalBar(
+    bouquets: List<BouquetOption>,
+    selectedKey: String,
+    contentLayoutDirection: LayoutDirection,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CompositionLocalProvider(LocalLayoutDirection provides contentLayoutDirection) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(RoyalDeep.copy(alpha = 0.92f), EmeraldAbyss.copy(alpha = 0.88f))
+                    )
+                )
+                .border(1.dp, GoldPrimary.copy(alpha = 0.38f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("bouquets_horizontal_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(end = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(GoldPrimary)
+                )
+                Text(
+                    text = stringResource(R.string.bouquets_row_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = GoldBright,
+                    maxLines = 1
+                )
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(bouquets, key = { it.key }) { option ->
+                    val selected = option.key == selectedKey
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (selected) {
+                                    Brush.horizontalGradient(listOf(GoldPrimary, GoldBright))
+                                } else {
+                                    Brush.horizontalGradient(
+                                        listOf(RoyalSurface.copy(alpha = 0.78f), EmeraldDeep.copy(alpha = 0.56f))
+                                    )
+                                }
+                            )
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) GoldBright else SilverHairline,
+                                shape = RoundedCornerShape(999.dp)
+                            )
+                            .tvFocusRing(RoundedCornerShape(999.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { onSelect(option.key) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("bouquet_chip_${option.key.take(16).lowercase().replace(' ', '_')}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) RoyalMidnight else SilverBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = option.count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) GoldPrimary else EmeraldBright,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) RoyalMidnight else RoyalMidnight.copy(alpha = 0.72f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Vertical column of Bouquets / Categories.
  */
 @Composable
@@ -463,6 +570,7 @@ internal fun ItemsVerticalColumn(
     items: List<MediaItemUi>,
     selectedItemId: String?,
     bouquetLabel: String,
+    totalCount: Int = items.size,
     contentLayoutDirection: LayoutDirection,
     bottomPaddingDp: Int,
     isCompact: Boolean = false,
@@ -519,7 +627,7 @@ internal fun ItemsVerticalColumn(
                     )
                 }
                 Text(
-                    text = items.size.toString(),
+                    text = totalCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = GoldBright
                 )

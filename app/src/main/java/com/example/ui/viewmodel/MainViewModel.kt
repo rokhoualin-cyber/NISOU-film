@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.AppContainer
+import com.example.core.data.CATALOG_BOUQUET_ALL
+import com.example.core.data.CATALOG_BOUQUET_FAV
+import com.example.core.data.SectionBouquetsState
 import com.example.core.kids.KidsCategory
 import com.example.core.kids.KidsCategoryCount
 import com.example.core.kids.KidsChannelCardUi
@@ -356,10 +359,34 @@ class MainViewModel(
         )
     }.cachedIn(viewModelScope)
 
-    val pagedSectionItems: Flow<PagingData<MediaItemUi>> = combine(activeSubId, _currentSection) { id, sec ->
+    private val _selectedCatalogBouquet = MutableStateFlow(CATALOG_BOUQUET_ALL)
+    val selectedCatalogBouquet: StateFlow<String> = _selectedCatalogBouquet.asStateFlow()
+
+    val catalogBouquetsState: StateFlow<SectionBouquetsState> = combine(activeSubId, _currentSection) { id, sec ->
         id to sec
     }.flatMapLatest { (id, sec) ->
-        container.mediaRepository.pagedForSection(id, sec)
+        container.mediaRepository.observeBouquetsForSection(id, sec)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SectionBouquetsState())
+
+    fun selectCatalogBouquet(key: String) {
+        _selectedCatalogBouquet.value = key.ifBlank { CATALOG_BOUQUET_ALL }
+    }
+
+    val pagedSectionItems: Flow<PagingData<MediaItemUi>> = combine(
+        activeSubId,
+        _currentSection,
+        _selectedCatalogBouquet
+    ) { id, sec, bouquet ->
+        Triple(id, sec, bouquet)
+    }.flatMapLatest { (id, sec, bouquet) ->
+        val favOnly = bouquet == CATALOG_BOUQUET_FAV
+        val category = if (bouquet == CATALOG_BOUQUET_ALL || favOnly) "" else bouquet
+        container.mediaRepository.pagedForSection(
+            subscriptionId = id,
+            section = sec,
+            categoryFilter = category,
+            favoritesOnly = favOnly
+        )
     }.cachedIn(viewModelScope)
 
     fun navigateTo(section: AppSection) {
@@ -367,6 +394,7 @@ class MainViewModel(
             refreshKidsIndex(silent = true)
         }
         if (_currentSection.value == section) return
+        _selectedCatalogBouquet.value = CATALOG_BOUQUET_ALL
         _currentSection.value = section
         val stack = _sectionBackStack.value.toMutableList()
         if (section == AppSection.HOME) {
@@ -397,10 +425,12 @@ class MainViewModel(
         if (stack.size > 1) {
             val nextStack = stack.dropLast(1)
             _sectionBackStack.value = nextStack
+            _selectedCatalogBouquet.value = CATALOG_BOUQUET_ALL
             _currentSection.value = nextStack.last()
             return true
         }
         if (_currentSection.value != AppSection.HOME) {
+            _selectedCatalogBouquet.value = CATALOG_BOUQUET_ALL
             _currentSection.value = AppSection.HOME
             _sectionBackStack.value = listOf(AppSection.HOME)
             return true
