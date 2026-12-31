@@ -1,6 +1,7 @@
 package com.example.core.network
 
 import android.util.Log
+import android.net.Uri
 import com.example.core.model.ProtocolType
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -37,6 +38,8 @@ data class TvPairingPayload(
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtEpochMs
 
+    fun toPhoneLaunchUri(): String = "nisou4k://pair?data=${Uri.encode(toJson())}"
+
     fun toJson(): String = JSONObject().apply {
         put("app", PAIRING_APP_ID)
         put("v", PAIRING_VERSION)
@@ -54,6 +57,11 @@ data class TvPairingPayload(
         private val PIN_REGEX = Regex("^\\d{6}$")
 
         fun parse(raw: String, allowLoopback: Boolean = false): TvPairingPayload? {
+            val input = raw.trim()
+            if (input.startsWith("nisou4k://pair", ignoreCase = true)) {
+                val encoded = runCatching { Uri.parse(input).getQueryParameter("data") }.getOrNull() ?: return null
+                return parse(encoded, allowLoopback)
+            }
             val trimmed = raw
                 .replace(Regex("[\u200B-\u200F\u202A-\u202E\uFEFF]"), "")
                 .trim()
