@@ -8,7 +8,10 @@ import com.example.core.model.ProtocolType
 internal data class BuiltInSourceSpec(
     val rawName: String,
     val rawUrl: String,
-    val type: ProtocolType
+    val type: ProtocolType,
+    val username: String = "",
+    val password: String = "",
+    val macAddress: String = ""
 )
 
 /**
@@ -42,9 +45,9 @@ internal class DefaultSubscriptionSeeder(
                     name = storedName,
                     type = spec.type,
                     serverUrl = spec.rawUrl,
-                    username = "",
-                    password = "",
-                    macAddress = "",
+                    username = spec.username,
+                    password = spec.password,
+                    macAddress = spec.macAddress,
                     makeActive = false
                 )
             }
@@ -69,6 +72,12 @@ internal class DefaultSubscriptionSeeder(
                 rawName = "Koko Premium 4K",
                 rawUrl = BuildConfig.BUILTIN_IPTV_URL_3,
                 type = ProtocolType.M3U8
+            ),
+            BuiltInSourceSpec(
+                rawName = "SilverVPN MAG",
+                rawUrl = BuildConfig.BUILTIN_STALKER_PORTAL,
+                type = ProtocolType.STALKER,
+                macAddress = BuildConfig.BUILTIN_STALKER_MAC
             )
         )
     }
