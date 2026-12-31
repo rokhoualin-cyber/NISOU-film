@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 class AppContainer(application: Application) {
     val settingsStore = SettingsStore(application)
@@ -49,10 +50,19 @@ class Nisou4kApp : Application(), ImageLoaderFactory {
         // Seed the three owner-configured subscriptions once, without replacing user entries.
         appScope.launch {
             runCatching {
-                DefaultSubscriptionSeeder(
+                val repository = container.subscriptionRepository
+                val ids = DefaultSubscriptionSeeder(
                     dao = container.masterDatabase.subscriptionDao(),
-                    repository = container.subscriptionRepository
+                    repository = repository
                 ).seed()
+                val settings = container.settingsStore.settingsFlow.first()
+                // Import each provider catalog sequentially to respect panels with one connection.
+                ids.forEach { id ->
+                    val verification = repository.verifySubscription(id, settings)
+                    if (verification.error == null && verification.sampleStreamsVerified > 0) {
+                        repository.syncAllCatalog(id, settings)
+                    }
+                }
             }
         }
     }
