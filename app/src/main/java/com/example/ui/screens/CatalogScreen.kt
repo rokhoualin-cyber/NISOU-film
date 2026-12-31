@@ -214,8 +214,6 @@ fun CatalogScreen(
                             onRefresh = onRefreshSection,
                             onOpenPlayer = onPlay,
                             onToggleFavorite = onToggleFavorite,
-                            onEditItem = onEditItem,
-                            onDeleteItem = onDeleteItem,
                             modifier = Modifier
                                 .weight(1.32f)
                                 .fillMaxHeight()
@@ -229,6 +227,8 @@ fun CatalogScreen(
                             onPreviewOrPlay = handleItemTap,
                             onDirectPlay = onPlay,
                             onToggleFavorite = onToggleFavorite,
+                            onEditItem = onEditItem,
+                            onDeleteItem = onDeleteItem,
                             modifier = Modifier
                                 .weight(1.12f)
                                 .fillMaxHeight()
