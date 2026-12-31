@@ -190,4 +190,6 @@
     <string name="update_sync_config">Sync Config</string>
     <string name="update_logs_title">Journal</string>
     <string name="update_logs_empty">Aucun événement enregistré.</string>
+    <string name="subs_builtin_title">Catalogue intégré actif</string>
+    <string name="subs_builtin_desc">Les chaînes, films et séries se chargent automatiquement au lancement. Ajoutez un abonnement seulement pour une source privée supplémentaire.</string>
 </resources>

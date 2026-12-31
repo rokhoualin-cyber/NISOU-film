@@ -190,4 +190,6 @@
     <string name="update_sync_config">تحديث الإعدادات</string>
     <string name="update_logs_title">سجل التحديثات</string>
     <string name="update_logs_empty">لا توجد أحداث تحديث مسجّلة بعد.</string>
+    <string name="subs_builtin_title">المكتبة المدمجة تعمل</string>
+    <string name="subs_builtin_desc">تُحمَّل القنوات المباشرة والأفلام والمسلسلات تلقائياً عند فتح التطبيق. أضف اشتراكاً فقط إذا أردت مصدراً خاصاً إضافياً.</string>
 </resources>

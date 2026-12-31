@@ -757,9 +757,13 @@ class NisouCoreUnitTest {
 
     @Test
     fun builtInSubscription_markersAndUrlNormalization() {
-        assertTrue(BuiltInSubscription.isMarkerName("NISOU4K •"))
+        assertEquals("Noor TV Mine 4K •", BuiltInSubscription.markedName("Noor TV Mine 4K"))
+        assertTrue(BuiltInSubscription.isMarkerName("Noor TV Mine 4K •"))
+        assertTrue(BuiltInSubscription.isMarkerName("Noor TV Mine 4K"))
+        assertTrue(BuiltInSubscription.isMarkerName("Falcon VIP"))
+        assertTrue(BuiltInSubscription.isMarkerName("Koko Premium 4K"))
         assertTrue(BuiltInSubscription.isMarkerName("NISOU4K-BUILTIN:legacy"))
-        assertFalse(BuiltInSubscription.isMarkerName("NISOU4K"))
+        assertFalse(BuiltInSubscription.isMarkerName("NISOU4K •"))
         assertFalse(BuiltInSubscription.isMarkerName("My Family IPTV"))
         assertEquals(
             "http://panel.example:80/get.php?username=u&password=p&type=m3u_plus",
@@ -787,7 +791,8 @@ class NisouCoreUnitTest {
             status = com.example.core.model.SubscriptionStatus.CONNECTED,
             lastUpdatedEpochMs = 0L
         )
-        assertEquals("NISOU4K", BuiltInSubscription.displayName(summary("NISOU4K •")))
+        assertEquals("NISOU4K", BuiltInSubscription.displayName(summary("Noor TV Mine 4K •")))
+        assertEquals("NISOU4K", BuiltInSubscription.displayName(summary("Falcon VIP")))
         assertEquals("My IPTV", BuiltInSubscription.displayName(summary("My IPTV")))
     }
 

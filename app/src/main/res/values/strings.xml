@@ -190,4 +190,6 @@
     <string name="update_sync_config">Sync Config</string>
     <string name="update_logs_title">Update Log</string>
     <string name="update_logs_empty">No update events logged yet.</string>
+    <string name="subs_builtin_title">Built-in catalog active</string>
+    <string name="subs_builtin_desc">Live channels, movies and series load automatically at launch. Add a subscription only if you want an extra private source.</string>
 </resources>

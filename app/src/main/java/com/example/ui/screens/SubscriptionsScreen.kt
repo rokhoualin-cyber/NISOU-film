@@ -328,8 +328,8 @@ fun SubscriptionsScreen(
         if (userSubscriptions.isEmpty()) {
             item {
                 EmptyStatePanel(
-                    title = stringResource(R.string.empty_no_subscription_title),
-                    description = stringResource(R.string.empty_no_subscription_desc),
+                    title = stringResource(if (hasBuiltIn) R.string.subs_builtin_title else R.string.empty_no_subscription_title),
+                    description = stringResource(if (hasBuiltIn) R.string.subs_builtin_desc else R.string.empty_no_subscription_desc),
                     actionLabel = stringResource(R.string.action_add_subscription),
                     onAction = {
                         editingSub = null

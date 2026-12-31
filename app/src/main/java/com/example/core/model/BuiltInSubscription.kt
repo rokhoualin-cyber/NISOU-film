@@ -1,22 +1,36 @@
 package com.example.core.model
 
 /**
- * Marks the optional subscription that is provisioned automatically from the build-time
- * `BUILTIN_IPTV_URL` secret. It is shown as an ordinary "NISOU4K" source, while manual
- * edit / delete / QR export actions are disabled so provider details are never exposed.
+ * Identifies subscriptions baked into the APK so they can be provisioned and synced
+ * automatically while their provider details stay hidden from the UI.
+ *
+ * New installs get a trailing "•" marker in the stored name; older installs that already
+ * used the plain bundled names are recognized as well.
  */
 object BuiltInSubscription {
     const val NAME = "NISOU4K"
     private const val LEGACY_PREFIX = "NISOU4K-BUILTIN:"
+    private const val MARKER_SUFFIX = " •"
+
+    /** Raw names of the bundled providers used by DefaultSubscriptionSeeder. */
+    val BUNDLED_RAW_NAMES: Set<String> = setOf(
+        "Noor TV Mine 4K",
+        "Falcon VIP",
+        "Koko Premium 4K"
+    )
+
+    fun markedName(rawName: String): String = rawName.trim() + MARKER_SUFFIX
 
     fun isBuiltIn(summary: SubscriptionSummary): Boolean = isMarkerName(summary.name)
 
     fun isMarkerName(name: String): Boolean {
         val clean = name.trim()
-        return clean.startsWith(LEGACY_PREFIX) || clean == "$NAME •"
+        return clean.startsWith(LEGACY_PREFIX) ||
+            (clean.endsWith(MARKER_SUFFIX) && clean.removeSuffix(MARKER_SUFFIX).trim() in BUNDLED_RAW_NAMES) ||
+            clean in BUNDLED_RAW_NAMES
     }
 
-    /** User-facing label: the internal marker suffix must never be displayed. */
+    /** Provider names, hosts and credentials of bundled sources are never shown. */
     fun displayName(summary: SubscriptionSummary): String =
         if (isBuiltIn(summary)) NAME else summary.name
 
