@@ -75,6 +75,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.R
 import com.example.core.model.AppSection
 import com.example.player.PlayerScreen
+import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.NisouBrandWordmark
 import com.example.ui.components.RoyalAmbientBackdrop
 import com.example.ui.components.SeriesDetailDialog
@@ -124,6 +125,11 @@ fun NisouAppRoot(
     val continueWatching by viewModel.homeContinueWatching.collectAsStateWithLifecycle()
     val favorites by viewModel.homeFavorites.collectAsStateWithLifecycle()
     val livePreview by viewModel.homeLivePreview.collectAsStateWithLifecycle()
+    val homeMovies by viewModel.homeMovies.collectAsStateWithLifecycle()
+    val homeSeries by viewModel.homeSeries.collectAsStateWithLifecycle()
+    val movieDetail by viewModel.movieDetail.collectAsStateWithLifecycle()
+    val movieDetailMeta by viewModel.movieDetailMeta.collectAsStateWithLifecycle()
+    val isLoadingMovieDetail by viewModel.isLoadingMovieDetail.collectAsStateWithLifecycle()
     val recommendations by viewModel.smartRecommendations.collectAsStateWithLifecycle()
     val history by viewModel.historyItems.collectAsStateWithLifecycle()
     val isVerifying by viewModel.isVerifying.collectAsStateWithLifecycle()
@@ -231,9 +237,12 @@ fun NisouAppRoot(
                     continueWatching = continueWatching,
                     favorites = favorites,
                     livePreview = livePreview,
+                    movies = homeMovies,
+                    series = homeSeries,
+                    recommendations = recommendations,
                     isSyncing = isSyncing,
                     onNavigate = viewModel::navigateTo,
-                    onPlay = viewModel::openSeriesOrPlay,
+                    onPlay = viewModel::openFromHome,
                     onToggleFavorite = viewModel::toggleFavorite,
                     onSyncLive = { viewModel.syncSectionOnDemand(AppSection.LIVE_TV) }
                 )
@@ -244,7 +253,7 @@ fun NisouAppRoot(
                     onUpdateFilters = viewModel::updateSearchFilters,
                     onRequestVoice = ::triggerVoice,
                     onGoToSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) },
-                    onPlay = viewModel::openSeriesOrPlay,
+                    onPlay = viewModel::openFromHome,
                     onToggleFavorite = viewModel::toggleFavorite
                 )
                 AppSection.SUBSCRIPTIONS -> SubscriptionsScreen(
@@ -270,7 +279,7 @@ fun NisouAppRoot(
                     onVoiceCommandSubmit = { cmd -> lastVoiceFeedback = viewModel.handleVoiceCommand(cmd) },
                     onRequestMicVoice = ::triggerVoice,
                     onNavigate = viewModel::navigateTo,
-                    onPlay = viewModel::openSeriesOrPlay,
+                    onPlay = viewModel::openFromHome,
                     onToggleFavorite = viewModel::toggleFavorite
                 )
                 AppSection.SETTINGS -> SettingsScreen(
@@ -512,6 +521,18 @@ fun NisouAppRoot(
                 errorMessage = seriesError,
                 onPlayEpisode = { episode, queue -> viewModel.openPlayer(episode, queue) },
                 onDismiss = viewModel::closeSeriesDetail
+            )
+        }
+
+        // Cinematic Movie Detail Sheet
+        movieDetail?.let { movie ->
+            MovieDetailDialog(
+                item = movie,
+                meta = movieDetailMeta,
+                isLoadingMeta = isLoadingMovieDetail,
+                onDismiss = viewModel::closeMovieDetail,
+                onPlay = viewModel::playMovieFromDetail,
+                onToggleFavorite = viewModel::toggleFavorite
             )
         }
     }

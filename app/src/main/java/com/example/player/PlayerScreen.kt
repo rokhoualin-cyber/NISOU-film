@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,6 +103,7 @@ import com.example.core.model.PlayerUserAgentPreset
 import com.example.core.model.StreamFormatPreference
 import com.example.core.model.UserSettings
 import com.example.core.network.XtreamAccountDiagnostics
+import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.ObsidianSurface
@@ -663,13 +665,17 @@ fun PlayerScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = ObsidianVoid),
                                 modifier = Modifier
                                     .focusRequester(retryFocus)
+                                    .tvFocusRing(RoundedCornerShape(999.dp))
                                     .testTag("player_retry_button")
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(stringResource(R.string.player_retry_stream), maxLines = 1)
                             }
-                            TextButton(onClick = onClose) {
+                            TextButton(
+                                onClick = onClose,
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp))
+                            ) {
                                 Text(stringResource(R.string.action_back), color = Color.White, maxLines = 1)
                             }
                         }
@@ -711,7 +717,9 @@ fun PlayerScreen(
                 ) {
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.testTag("player_back_button")
+                        modifier = Modifier
+                            .tvFocusRing(CircleShape)
+                            .testTag("player_back_button")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
@@ -764,7 +772,12 @@ fun PlayerScreen(
                         }
                     }
                     if (hasPrevious && onPrevious != null) {
-                        IconButton(onClick = goPrevious, modifier = Modifier.testTag("player_previous_button")) {
+                        IconButton(
+                            onClick = goPrevious,
+                            modifier = Modifier
+                                .tvFocusRing(CircleShape)
+                                .testTag("player_previous_button")
+                        ) {
                             Icon(
                                 Icons.Rounded.SkipPrevious,
                                 contentDescription = stringResource(R.string.player_previous),
@@ -773,7 +786,12 @@ fun PlayerScreen(
                         }
                     }
                     if (hasNext && onNext != null) {
-                        IconButton(onClick = goNext, modifier = Modifier.testTag("player_next_button")) {
+                        IconButton(
+                            onClick = goNext,
+                            modifier = Modifier
+                                .tvFocusRing(CircleShape)
+                                .testTag("player_next_button")
+                        ) {
                             Icon(
                                 Icons.Rounded.SkipNext,
                                 contentDescription = stringResource(R.string.player_next),
@@ -781,21 +799,30 @@ fun PlayerScreen(
                             )
                         }
                     }
-                    IconButton(onClick = { onToggleFavorite(item) }) {
+                    IconButton(
+                        onClick = { onToggleFavorite(item) },
+                        modifier = Modifier.tvFocusRing(CircleShape)
+                    ) {
                         Icon(
                             if (item.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = stringResource(R.string.sec_favorites),
                             tint = if (item.isFavorite) GoldPrimary else Color.White
                         )
                     }
-                    IconButton(onClick = { showSliders = !showSliders }) {
+                    IconButton(
+                        onClick = { showSliders = !showSliders },
+                        modifier = Modifier.tvFocusRing(CircleShape)
+                    ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = stringResource(R.string.player_volume),
                             tint = if (showSliders) GoldPrimary else Color.White
                         )
                     }
-                    IconButton(onClick = onRequestPip) {
+                    IconButton(
+                        onClick = onRequestPip,
+                        modifier = Modifier.tvFocusRing(CircleShape)
+                    ) {
                         Icon(
                             Icons.Rounded.PictureInPictureAlt,
                             contentDescription = stringResource(R.string.player_fullscreen),
@@ -865,6 +892,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.55f))
+                                .tvFocusRing(CircleShape)
                         ) {
                             Icon(Icons.Rounded.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
@@ -874,6 +902,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.55f))
+                                .tvFocusRing(CircleShape)
                         ) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.player_previous), tint = Color.White, modifier = Modifier.size(28.dp))
                         }
@@ -889,6 +918,7 @@ fun PlayerScreen(
                             .clip(CircleShape)
                             .background(GoldPrimary)
                             .focusRequester(playPauseFocus)
+                            .tvFocusRing(CircleShape)
                             .testTag("player_play_pause_button")
                     ) {
                         Icon(
@@ -904,6 +934,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.55f))
+                                .tvFocusRing(CircleShape)
                         ) {
                             Icon(Icons.Rounded.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
@@ -913,6 +944,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.55f))
+                                .tvFocusRing(CircleShape)
                         ) {
                             Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next), tint = Color.White, modifier = Modifier.size(28.dp))
                         }
@@ -943,34 +975,55 @@ fun PlayerScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasPrevious && onPrevious != null) {
-                            TextButton(onClick = goPrevious, modifier = Modifier.testTag("player_previous_text")) {
+                            TextButton(
+                                onClick = goPrevious,
+                                modifier = Modifier
+                                    .tvFocusRing(RoundedCornerShape(999.dp))
+                                    .testTag("player_previous_text")
+                            ) {
                                 Icon(Icons.Rounded.SkipPrevious, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(stringResource(R.string.player_previous), color = Color.White, maxLines = 1)
                             }
                         }
-                        TextButton(onClick = { activeTrackDialog = "AUDIO" }) {
+                        TextButton(
+                            onClick = { activeTrackDialog = "AUDIO" },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp))
+                        ) {
                             Icon(Icons.Rounded.Audiotrack, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.player_audio_track), color = Color.White, maxLines = 1)
                         }
-                        TextButton(onClick = { activeTrackDialog = "SUBS" }) {
+                        TextButton(
+                            onClick = { activeTrackDialog = "SUBS" },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp))
+                        ) {
                             Icon(Icons.Rounded.Subtitles, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.player_subtitles), color = Color.White, maxLines = 1)
                         }
-                        TextButton(onClick = { activeTrackDialog = "QUALITY" }) {
+                        TextButton(
+                            onClick = { activeTrackDialog = "QUALITY" },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp))
+                        ) {
                             Icon(Icons.Rounded.HighQuality, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.player_quality), color = Color.White, maxLines = 1)
                         }
                         if (hasNext && onNext != null) {
-                            TextButton(onClick = goNext, modifier = Modifier.testTag("player_next_text")) {
+                            TextButton(
+                                onClick = goNext,
+                                modifier = Modifier
+                                    .tvFocusRing(RoundedCornerShape(999.dp))
+                                    .testTag("player_next_text")
+                            ) {
                                 Icon(Icons.Rounded.SkipNext, null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(stringResource(R.string.player_next), color = Color.White, maxLines = 1)

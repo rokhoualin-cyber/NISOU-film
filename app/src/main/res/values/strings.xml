@@ -164,6 +164,17 @@
     <string name="series_loading_episodes">Loading seasons &amp; episodes…</string>
     <string name="series_no_episodes">No episodes returned by provider for this series.</string>
     <string name="home_discover_title">Discover Worlds</string>
+    <string name="action_view_all">View All</string>
+    <string name="home_recommended_row">Recommended for you</string>
+    <string name="home_movies_row">Latest Movies</string>
+    <string name="home_series_row">Series Spotlight</string>
+    <string name="home_resume_prefix">Resume</string>
+    <string name="detail_story_label">Story</string>
+    <string name="detail_cast_label">Cast</string>
+    <string name="detail_favorite_add">Add to Favorites</string>
+    <string name="detail_favorite_remove">Remove from Favorites</string>
+    <string name="detail_loading_info">Loading movie details…</string>
+    <string name="detail_select_hint">Select a title to watch</string>
 
     <!-- Smart Online Auto Update -->
     <string name="update_auto_toggle">Automatic Updates (background)</string>

@@ -164,6 +164,17 @@
     <string name="series_loading_episodes">Chargement des saisons et épisodes…</string>
     <string name="series_no_episodes">Aucun épisode retourné par le serveur.</string>
     <string name="home_discover_title">Explorer les catégories</string>
+    <string name="action_view_all">Tout voir</string>
+    <string name="home_recommended_row">Recommandé pour vous</string>
+    <string name="home_movies_row">Films récents</string>
+    <string name="home_series_row">Séries à l\'affiche</string>
+    <string name="home_resume_prefix">Reprendre</string>
+    <string name="detail_story_label">Histoire</string>
+    <string name="detail_cast_label">Distribution</string>
+    <string name="detail_favorite_add">Ajouter aux favoris</string>
+    <string name="detail_favorite_remove">Retirer des favoris</string>
+    <string name="detail_loading_info">Chargement des détails…</string>
+    <string name="detail_select_hint">Sélectionnez un titre à regarder</string>
 
     <!-- Smart Online Auto Update -->
     <string name="update_auto_toggle">Mises à jour automatiques (arrière-plan)</string>

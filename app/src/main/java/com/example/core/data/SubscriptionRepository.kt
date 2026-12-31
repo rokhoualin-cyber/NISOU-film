@@ -495,6 +495,38 @@ class SubscriptionRepository(
     }
 
     /**
+     * Best-effort cinematic metadata for a movie when the subscription is Xtream Codes.
+     * Returns `(null, null)` for non-Xtream sources or non-movie URLs so callers can silently
+     * fall back to the catalog metadata already stored in the local database.
+     */
+    suspend fun fetchMovieInfo(
+        item: MediaItemUi,
+        settings: UserSettings
+    ): Pair<com.example.core.network.VodInfoResult?, IptvError?> = withContext(Dispatchers.IO) {
+        val entity = dao.getById(item.subscriptionId)
+            ?: return@withContext null to null
+        val summary = entity.toSummary()
+        if (summary.type != ProtocolType.XTREAM) return@withContext null to null
+        val movieId = XtreamClient.extractMovieIdFromUrl(item.streamUrl) ?: return@withContext null to null
+        val client = NisouHttpClient.create(
+            timeoutSeconds = settings.connectionTimeoutSec,
+            customDnsHost = settings.effectiveDnsConfig
+        )
+        try {
+            XtreamClient(client).fetchVodInfo(
+                rawServerUrl = summary.serverUrl,
+                rawUsername = summary.username,
+                rawPassword = summary.password,
+                vodId = movieId,
+                fallbackTitle = item.title,
+                fallbackYear = item.year
+            )
+        } finally {
+            closeTransientClient(client)
+        }
+    }
+
+    /**
      * Performs a tiny read-only player_api.php diagnostic check to explain HTTP 456/458/403
      * (active_cons, max_connections, status, expiry, allowed_output_formats) without touching saved data.
      */

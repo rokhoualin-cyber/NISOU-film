@@ -330,6 +330,47 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         result to null
     }
 
+    /**
+     * Loads cinematic metadata (story/plot, genre, cast, year, runtime, poster) for a movie
+     * when the active subscription is Xtream Codes. Best-effort and bounded-retry: any failure
+     * simply returns null and the detail sheet falls back to catalog metadata.
+     */
+    suspend fun fetchVodInfo(
+        rawServerUrl: String,
+        rawUsername: String,
+        rawPassword: String,
+        vodId: String,
+        fallbackTitle: String,
+        fallbackYear: Int? = null
+    ): Pair<VodInfoResult?, IptvError?> = withContext(Dispatchers.IO) {
+        val parsed = NisouHttpClient.parseXtreamInput(rawServerUrl).getOrElse {
+            return@withContext null to IptvError.InvalidUrl(it.message ?: "Invalid URL")
+        }
+        val base = parsed.serverBaseUrl
+        val username = rawUsername.trim().ifBlank { parsed.username.orEmpty() }
+        val password = rawPassword.ifBlank { parsed.password.orEmpty() }
+        val url = "$base/player_api.php".toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("username", username)
+            ?.addQueryParameter("password", password)
+            ?.addQueryParameter("action", "get_vod_info")
+            ?.addQueryParameter("vod_id", vodId)
+            ?.build()?.toString()
+            ?: return@withContext null to IptvError.InvalidUrl("Invalid Xtream VOD info endpoint")
+
+        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+            executeGet(url)
+        }
+        if (err != null) return@withContext null to err
+        if (body.isNullOrBlank()) return@withContext null to IptvError.EmptyResponse()
+
+        val result = parseVodInfoJson(
+            fallbackTitle = fallbackTitle,
+            fallbackYear = fallbackYear,
+            rawJson = body
+        ) ?: return@withContext null to IptvError.EmptyResponse("Could not parse movie info JSON.")
+        result to null
+    }
+
     private fun parseSampleCount(body: String?, maxSample: Int): Int {
         if (body.isNullOrBlank()) return 0
         val arr = runCatching { JSONArray(body) }.getOrNull() ?: return 0
@@ -420,9 +461,82 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         }
 
         private val SERIES_ID_REGEX = Regex("""/series/[^/]+/[^/]+/(\d+)(?:\.[a-zA-Z0-9]+)?$""")
+        private val MOVIE_ID_REGEX = Regex("""/movie/[^/]+/[^/]+/(\d+)(?:\.[a-zA-Z0-9]+)?$""")
 
         fun extractSeriesIdFromUrl(streamUrl: String): String? {
             return SERIES_ID_REGEX.find(streamUrl)?.groupValues?.getOrNull(1)
+        }
+
+        fun extractMovieIdFromUrl(streamUrl: String): String? {
+            return MOVIE_ID_REGEX.find(streamUrl)?.groupValues?.getOrNull(1)
+        }
+
+        /**
+         * Parses Xtream `get_vod_info` JSON defensively. Providers vary wildly in which info
+         * fields they populate (info vs movie_data, plot vs description, releasedate vs year),
+         * so every lookup is nullable and falls back to catalog metadata.
+         */
+        fun parseVodInfoJson(
+            fallbackTitle: String,
+            fallbackYear: Int?,
+            rawJson: String
+        ): VodInfoResult? {
+            val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            val info = root.optJSONObject("info")
+            val movieData = root.optJSONObject("movie_data")
+            if (info == null && movieData == null) return null
+
+            fun pick(key: String): String {
+                val primary = info?.let { if (it.isNull(key)) "" else it.optString(key, "").trim() }.orEmpty()
+                if (primary.isNotBlank()) return primary
+                return movieData?.let { if (it.isNull(key)) "" else it.optString(key, "").trim() }.orEmpty()
+            }
+
+            val plot = pick("plot").ifBlank { pick("description") }
+            val genre = pick("genre")
+            val cast = pick("cast").ifBlank { pick("actors") }
+            val release = pick("releasedate").ifBlank { pick("release_date") }
+            val year = Regex("""\b(19|20)\d{2}\b""").find(release)?.value?.toIntOrNull()
+                ?: pick("year").take(4).toIntOrNull()
+                ?: fallbackYear
+            val durationLabel = pick("duration").ifBlank { pick("episode_run_time") }
+            val durationSecs = pick("duration_secs").toLongOrNull()
+            val durationMs = parseDurationToMs(durationLabel, durationSecs)
+            val poster = pick("movie_image").ifBlank { pick("cover_big") }.ifBlank { pick("stream_icon") }
+            val rating = pick("rating").ifBlank { pick("rating_5based") }
+            val title = pick("name").ifBlank { pick("o_name") }.ifBlank { fallbackTitle }
+            val trailer = pick("youtube_trailer").ifBlank { pick("trailer") }
+            return VodInfoResult(
+                title = title,
+                plot = plot,
+                genre = genre,
+                cast = cast,
+                year = year,
+                durationMs = durationMs,
+                durationLabel = durationLabel,
+                rating = rating,
+                posterUrl = poster,
+                trailerUrl = trailer
+            )
+        }
+
+        private fun parseDurationToMs(label: String, secs: Long?): Long {
+            if (secs != null && secs > 0L) return secs * 1000L
+            val clean = label.trim().lowercase()
+            if (clean.isBlank()) return 0L
+            val clock = Regex("""(\d{1,2}):(\d{2})(?::(\d{2}))?""").find(clean)
+            if (clock != null) {
+                val a = clock.groupValues[1].toLongOrNull() ?: 0L
+                val b = clock.groupValues[2].toLongOrNull() ?: 0L
+                val c = clock.groupValues[3].toLongOrNull()
+                return if (c != null) (a * 3600L + b * 60L + c) * 1000L else (a * 60L + b) * 1000L
+            }
+            val mins = Regex("""(\d+)\s*(?:min|mins|minute|minutes)""").find(clean)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: Regex("""^\s*(\d+)\s*m\s*$""").find(clean)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (mins != null) return mins * 60_000L
+            val hours = Regex("""(\d+)\s*h""").find(clean)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (hours != null) return hours * 3_600_000L
+            return 0L
         }
 
         fun parseSeriesInfoJson(
@@ -599,4 +713,18 @@ data class SeriesInfoResult(
     val rating: String,
     val genre: String,
     val seasons: Map<Int, List<SeriesEpisodeItem>>
+)
+
+/** Best-effort cinematic metadata for a VOD item from Xtream `get_vod_info`. */
+data class VodInfoResult(
+    val title: String = "",
+    val plot: String = "",
+    val genre: String = "",
+    val cast: String = "",
+    val year: Int? = null,
+    val durationMs: Long = 0L,
+    val durationLabel: String = "",
+    val rating: String = "",
+    val posterUrl: String = "",
+    val trailerUrl: String = ""
 )

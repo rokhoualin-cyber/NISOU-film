@@ -143,6 +143,7 @@ fun SeriesDetailDialog(
                                 .clip(CircleShape)
                                 .background(RoyalMidnight.copy(alpha = 0.75f))
                                 .border(1.dp, SilverHairline, CircleShape)
+                                .tvFocusRing(CircleShape)
                                 .testTag("series_detail_close_button")
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close), tint = SilverBright)
@@ -209,6 +210,42 @@ fun SeriesDetailDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Primary hero action: continue the episode in progress or start the first one.
+                if (!isLoading && episodes.isNotEmpty()) {
+                    item {
+                        val resumeEp = episodes.firstOrNull { it.mediaItem.resumePositionMs > 2_000L }
+                        val targetEp = resumeEp ?: episodes.first()
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onPlayEpisode(targetEp.mediaItem, episodes.map { it.mediaItem })
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldPrimary,
+                                contentColor = RoyalMidnight
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .height(50.dp)
+                                .tvFocusRing(RoundedCornerShape(999.dp))
+                                .testTag("series_detail_primary_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    if (resumeEp != null) R.string.action_resume else R.string.action_watch_now
+                                ) + " · S${targetEp.seasonNumber} E${targetEp.episodeNumber}",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -386,6 +423,26 @@ fun SeriesDetailDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = GoldBright
                                     )
+                                }
+                                val epResume = ep.mediaItem.resumePositionMs
+                                val epDuration = ep.mediaItem.durationMs
+                                if (epResume > 2_000L && epDuration > 0L) {
+                                    val fraction = (epResume.toFloat() / epDuration.toFloat()).coerceIn(0f, 1f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(RoyalMidnight.copy(alpha = 0.6f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(fraction)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(GoldPrimary)
+                                        )
+                                    }
                                 }
                                 if (ep.plot.isNotBlank()) {
                                     Text(

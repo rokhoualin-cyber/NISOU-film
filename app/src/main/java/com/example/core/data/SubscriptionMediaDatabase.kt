@@ -100,6 +100,17 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_items WHERE mediaType = 'LIVE' ORDER BY isFavorite DESC, title ASC LIMIT :limit")
     fun observeLivePreview(limit: Int = 20): Flow<List<MediaItemEntity>>
 
+    /**
+     * Bounded horizontal rail for the Home screen. Section rows preserve provider playlist order
+     * (`rowid`) when available and fall back to the whole media type so a partially synced
+     * section never leaves the rail empty.
+     */
+    @Query("SELECT * FROM media_items WHERE sectionTag = :section ORDER BY rowid ASC LIMIT :limit")
+    fun observeSectionRail(section: String, limit: Int = 14): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE mediaType = :mediaType ORDER BY rowid ASC LIMIT :limit")
+    fun observeTypeRail(mediaType: String, limit: Int = 14): Flow<List<MediaItemEntity>>
+
     @Query(
         """
         SELECT * FROM media_items

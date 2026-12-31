@@ -9,7 +9,7 @@ import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -94,17 +94,73 @@ class MediaRepository(private val dbManager: SubscriptionDatabaseManager) {
     }
 
     /**
+     * Cinematic Home rails: movies ordered by the provider playlist, preferring the dedicated
+     * MOVIES/CINEMA sections when present and falling back to any movie in the catalog.
+     */
+    fun observeMoviesRail(subscriptionId: Long?, limit: Int = 14): Flow<List<MediaItemUi>> {
+        if (subscriptionId == null) return flowOf(emptyList())
+        val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+        return combine(
+            dao.observeSectionRail("MOVIES", limit),
+            dao.observeSectionRail("CINEMA", limit),
+            dao.observeTypeRail(MediaType.MOVIE.name, limit)
+        ) { movies, cinema, fallback ->
+            val merged = (movies + cinema + fallback).distinctBy { it.id }.take(limit)
+            merged.map { it.toUi(subscriptionId) }
+        }
+    }
+
+    /**
+     * Cinematic Home rails: series ordered by the provider playlist, preferring the dedicated
+     * SERIES section when present and falling back to any series in the catalog.
+     */
+    fun observeSeriesRail(subscriptionId: Long?, limit: Int = 14): Flow<List<MediaItemUi>> {
+        if (subscriptionId == null) return flowOf(emptyList())
+        val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+        return combine(
+            dao.observeSectionRail("SERIES", limit),
+            dao.observeTypeRail(MediaType.SERIES.name, limit)
+        ) { series, fallback ->
+            val merged = (series + fallback).distinctBy { it.id }.take(limit)
+            merged.map { it.toUi(subscriptionId) }
+        }
+    }
+
+    /**
      * Local Smart Hub recommendations derived from the user's watch history affinity.
-     * Falls back cleanly to recently added items when history is empty.
+     * Items sharing a category/section with recently watched titles are ranked first while
+     * watched titles themselves are pushed back; falls back cleanly to featured items when the
+     * history is empty. Runs as a cheap in-memory ranking over small, bounded queries.
      */
     fun observeSmartRecommendations(subscriptionId: Long?, limit: Int = 18): Flow<List<MediaItemUi>> {
-        if (subscriptionId == null) return emptyFlow()
+        if (subscriptionId == null) return flowOf(emptyList())
         val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
-        return dao.observeHistory(25).map { history ->
-            history
-        }.let { _ ->
-            dao.observeRecentOrFeatured(limit)
-                .map { list -> list.map { it.toUi(subscriptionId) } }
+        return combine(
+            dao.observeHistory(25),
+            dao.observeRecentOrFeatured(limit * 3)
+        ) { history, recent ->
+            if (history.isEmpty()) {
+                recent.take(limit).map { it.toUi(subscriptionId) }
+            } else {
+                val historyIds = history.map { it.id }.toSet()
+                val affinity = history.flatMap { listOf(it.category.lowercase(), it.sectionTag.lowercase(), it.mediaType.lowercase()) }
+                    .filter { it.isNotBlank() }
+                    .groupingBy { it }
+                    .eachCount()
+                val ranked = recent
+                    .filter { it.id !in historyIds && it.mediaType != MediaType.LIVE.name }
+                    .sortedWith(
+                        compareByDescending<MediaItemEntity> { entity ->
+                            val keys = listOf(entity.category.lowercase(), entity.sectionTag.lowercase(), entity.mediaType.lowercase())
+                            keys.sumOf { affinity[it] ?: 0 }
+                        }.thenByDescending { it.isFavorite }
+                            .thenByDescending { it.year ?: 0 }
+                    )
+                val combined = (ranked + recent.filter { it.id !in historyIds })
+                    .distinctBy { it.id }
+                    .take(limit)
+                combined.map { it.toUi(subscriptionId) }
+            }
         }
     }
 

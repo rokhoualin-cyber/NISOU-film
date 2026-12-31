@@ -111,7 +111,10 @@ fun HomeScreen(
     onNavigate: (AppSection) -> Unit,
     onPlay: (MediaItemUi) -> Unit,
     onToggleFavorite: (MediaItemUi) -> Unit,
-    onSyncLive: () -> Unit
+    onSyncLive: () -> Unit,
+    movies: List<MediaItemUi> = emptyList(),
+    series: List<MediaItemUi> = emptyList(),
+    recommendations: List<MediaItemUi> = emptyList()
 ) {
     val slides = remember {
         listOf(
@@ -553,6 +556,48 @@ fun HomeScreen(
                 }
             }
 
+            if (recommendations.isNotEmpty()) {
+                item {
+                    HomePosterRail(
+                        title = stringResource(R.string.home_recommended_row),
+                        items = recommendations,
+                        seeAllLabel = stringResource(R.string.action_view_all),
+                        onSeeAll = { onNavigate(AppSection.SMART_HUB) },
+                        onPlay = onPlay,
+                        onToggleFavorite = onToggleFavorite,
+                        testTag = "home_recommended_rail"
+                    )
+                }
+            }
+
+            if (movies.isNotEmpty()) {
+                item {
+                    HomePosterRail(
+                        title = stringResource(R.string.home_movies_row),
+                        items = movies,
+                        seeAllLabel = stringResource(R.string.action_view_all),
+                        onSeeAll = { onNavigate(AppSection.MOVIES) },
+                        onPlay = onPlay,
+                        onToggleFavorite = onToggleFavorite,
+                        testTag = "home_movies_rail"
+                    )
+                }
+            }
+
+            if (series.isNotEmpty()) {
+                item {
+                    HomePosterRail(
+                        title = stringResource(R.string.home_series_row),
+                        items = series,
+                        seeAllLabel = stringResource(R.string.action_view_all),
+                        onSeeAll = { onNavigate(AppSection.SERIES) },
+                        onPlay = onPlay,
+                        onToggleFavorite = onToggleFavorite,
+                        testTag = "home_series_rail"
+                    )
+                }
+            }
+
             if (favorites.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -608,6 +653,50 @@ fun HomeScreen(
                         artworkRes = R.drawable.img_royal_arena
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact cinematic horizontal rail used by the Home screen for recommendations, movies and
+ * series. Renders posters only for the visible viewport (LazyRow) and keeps TV focus moving
+ * predictably along the row.
+ */
+@Composable
+private fun HomePosterRail(
+    title: String,
+    items: List<MediaItemUi>,
+    seeAllLabel: String,
+    onSeeAll: () -> Unit,
+    onPlay: (MediaItemUi) -> Unit,
+    onToggleFavorite: (MediaItemUi) -> Unit,
+    testTag: String
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        SectionTitleRow(
+            title = title,
+            trailingAction = {
+                TextButton(onClick = onSeeAll) {
+                    Text(seeAllLabel, color = GoldPrimary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(items, key = { it.id }) { item ->
+                MoviePosterCard(
+                    item = item,
+                    onPlay = onPlay,
+                    onToggleFavorite = onToggleFavorite,
+                    modifier = Modifier.width(138.dp)
+                )
             }
         }
     }

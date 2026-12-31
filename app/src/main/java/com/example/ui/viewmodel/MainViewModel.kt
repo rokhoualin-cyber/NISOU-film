@@ -173,6 +173,86 @@ class MainViewModel(
         .flatMapLatest { id -> container.mediaRepository.observeLivePreview(id, 12) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val homeMovies: StateFlow<List<MediaItemUi>> = activeSubId
+        .flatMapLatest { id -> container.mediaRepository.observeMoviesRail(id, 14) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val homeSeries: StateFlow<List<MediaItemUi>> = activeSubId
+        .flatMapLatest { id -> container.mediaRepository.observeSeriesRail(id, 14) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _movieDetail = MutableStateFlow<MediaItemUi?>(null)
+    val movieDetail: StateFlow<MediaItemUi?> = _movieDetail.asStateFlow()
+
+    private val _movieDetailMeta = MutableStateFlow<com.example.core.network.VodInfoResult?>(null)
+    val movieDetailMeta: StateFlow<com.example.core.network.VodInfoResult?> = _movieDetailMeta.asStateFlow()
+
+    private val _isLoadingMovieDetail = MutableStateFlow(false)
+    val isLoadingMovieDetail: StateFlow<Boolean> = _isLoadingMovieDetail.asStateFlow()
+
+    private val movieInfoCache = java.util.concurrent.ConcurrentHashMap<String, com.example.core.network.VodInfoResult>()
+    private var movieInfoJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Central entry point for Home rails, posters and the hero banner: movies open the
+     * cinematic detail sheet, series resolve their seasons/episodes, live plays immediately.
+     */
+    fun openFromHome(item: MediaItemUi) {
+        when (item.mediaType) {
+            MediaType.MOVIE -> openMovieDetail(item)
+            MediaType.SERIES -> openFromCatalog(item, AppSection.SERIES)
+            MediaType.LIVE -> openFromCatalog(item, AppSection.LIVE_TV)
+        }
+    }
+
+    private fun openMovieDetail(item: MediaItemUi) {
+        movieInfoJob?.cancel()
+        _movieDetail.value = item
+        val cached = movieInfoCache[item.id]
+        _movieDetailMeta.value = cached
+        if (cached != null) {
+            _isLoadingMovieDetail.value = false
+            return
+        }
+        _isLoadingMovieDetail.value = true
+        movieInfoJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { container.subscriptionRepository.fetchMovieInfo(item, settings.value) }
+                    .getOrNull()
+            }
+            if (_movieDetail.value?.id != item.id) return@launch
+            _isLoadingMovieDetail.value = false
+            val info = result?.first
+            if (info != null && info.hasContent()) {
+                movieInfoCache[item.id] = info
+                _movieDetailMeta.value = info
+            }
+        }
+    }
+
+    private fun com.example.core.network.VodInfoResult.hasContent(): Boolean =
+        plot.isNotBlank() || genre.isNotBlank() || cast.isNotBlank() || durationMs > 0L ||
+            year != null || posterUrl.isNotBlank() || rating.isNotBlank()
+
+    fun closeMovieDetail() {
+        movieInfoJob?.cancel()
+        _movieDetail.value = null
+        _movieDetailMeta.value = null
+        _isLoadingMovieDetail.value = false
+    }
+
+    fun playMovieFromDetail() {
+        val item = _movieDetail.value ?: return
+        val meta = _movieDetailMeta.value
+        val enriched = item.copy(
+            logoUrl = item.logoUrl.ifBlank { meta?.posterUrl.orEmpty() },
+            year = item.year ?: meta?.year,
+            durationMs = if (item.durationMs > 0L) item.durationMs else (meta?.durationMs ?: 0L)
+        )
+        closeMovieDetail()
+        openPlayerFromCatalog(enriched, AppSection.MOVIES)
+    }
+
     val smartRecommendations: StateFlow<List<MediaItemUi>> = activeSubId
         .flatMapLatest { id -> container.mediaRepository.observeSmartRecommendations(id, 18) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

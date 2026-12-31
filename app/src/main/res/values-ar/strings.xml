@@ -164,6 +164,17 @@
     <string name="series_loading_episodes">جاري تحميل المواسم والحلقات…</string>
     <string name="series_no_episodes">لم يُرجع الخادم حلقات لهذا المسلسل.</string>
     <string name="home_discover_title">اكتشف العوالم والتصنيفات</string>
+    <string name="action_view_all">عرض الكل</string>
+    <string name="home_recommended_row">مقترح لك</string>
+    <string name="home_movies_row">أحدث الأفلام</string>
+    <string name="home_series_row">مسلسلات مختارة</string>
+    <string name="home_resume_prefix">متابعة</string>
+    <string name="detail_story_label">القصة</string>
+    <string name="detail_cast_label">طاقم العمل</string>
+    <string name="detail_favorite_add">إضافة إلى المفضلة</string>
+    <string name="detail_favorite_remove">إزالة من المفضلة</string>
+    <string name="detail_loading_info">جارٍ تحميل تفاصيل الفيلم…</string>
+    <string name="detail_select_hint">اختر عملاً للمشاهدة</string>
 
     <!-- Smart Online Auto Update -->
     <string name="update_auto_toggle">التحديث التلقائي الذكي في الخلفية</string>

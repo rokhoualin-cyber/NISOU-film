@@ -167,7 +167,7 @@ object IptvErrorMapper {
             IptvError.DnsFailure(clean)
         }
         is SSLHandshakeException, is SSLException -> {
-            val raw = generateSequence(t) { it.cause }
+            val raw = generateSequence<Throwable>(t) { it.cause }
                 .mapNotNull { it.message }
                 .joinToString(" | ")
                 .take(600)
