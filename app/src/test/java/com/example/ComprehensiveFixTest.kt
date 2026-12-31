@@ -123,6 +123,7 @@ class ComprehensiveFixTest {
         val server = TvPairingServer(allowLoopbackForTest = true) { sub ->
             received.set(sub)
             latch.countDown()
+            true
         }
         try {
             val pairing = server.start().getOrThrow()
