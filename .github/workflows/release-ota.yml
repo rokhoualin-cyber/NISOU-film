@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_notes:
-        description: "Summary of changes & fixes shown in the TV update dialog"
+        description: "Summary of changes shown in the TV update dialog"
         required: false
         default: "Stability improvements and fixes for NISOU4K."
 
@@ -18,8 +18,7 @@ jobs:
   release:
     name: Build Signed APK & Publish GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,82 +36,106 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Ensure Gradle wrapper is executable
+      - name: Prepare Gradle
         run: chmod +x gradlew
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode release signing keystore from secrets
+      - name: Validate required signing and subscription secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          BUILTIN_IPTV_URL_1: ${{ secrets.BUILTIN_IPTV_URL_1 }}
+          BUILTIN_IPTV_URL_2: ${{ secrets.BUILTIN_IPTV_URL_2 }}
+          BUILTIN_IPTV_URL_3: ${{ secrets.BUILTIN_IPTV_URL_3 }}
+        shell: bash
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "ERROR: Missing KEYSTORE_BASE64 repository secret."
+          missing=()
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD BUILTIN_IPTV_URL_1 BUILTIN_IPTV_URL_2 BUILTIN_IPTV_URL_3; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf '::error::Missing required GitHub Actions secrets: %s\\n' "${missing[*]}"
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          test -s my-upload-key.jks
 
-      - name: Write .env from CI secrets if available
+      - name: Write private subscription configuration
         env:
           BUILTIN_IPTV_URL_1: ${{ secrets.BUILTIN_IPTV_URL_1 }}
           BUILTIN_IPTV_URL_2: ${{ secrets.BUILTIN_IPTV_URL_2 }}
           BUILTIN_IPTV_URL_3: ${{ secrets.BUILTIN_IPTV_URL_3 }}
+        shell: bash
         run: |
+          umask 077
           {
-            echo "BUILTIN_IPTV_URL_1=${BUILTIN_IPTV_URL_1:-DISABLED}"
-            echo "BUILTIN_IPTV_URL_2=${BUILTIN_IPTV_URL_2:-DISABLED}"
-            echo "BUILTIN_IPTV_URL_3=${BUILTIN_IPTV_URL_3:-DISABLED}"
+            printf 'BUILTIN_IPTV_URL_1=%s\\n' "$BUILTIN_IPTV_URL_1"
+            printf 'BUILTIN_IPTV_URL_2=%s\\n' "$BUILTIN_IPTV_URL_2"
+            printf 'BUILTIN_IPTV_URL_3=%s\\n' "$BUILTIN_IPTV_URL_3"
           } > .env
 
-      - name: Build Signed Release APK
+      - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew --no-daemon :app:assembleRelease
 
-      - name: Compute APK metadata & release-manifest.json
+      - name: Verify APK signature and calculate release metadata
         id: meta
         env:
           INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+        shell: bash
         run: |
+          set -euo pipefail
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
-          TAG_NAME="${GITHUB_REF_NAME:-v${VERSION_NAME}+${VERSION_CODE}}"
+          test -s "$APK_PATH"
+          SDK_TOOLS="${ANDROID_HOME}/build-tools"
+          APKSIGNER="$(find "$SDK_TOOLS" -type f -name apksigner | sort -V | tail -n1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+          VERSION_NAME=$(sed -nE 's/.*versionName = "([^"]+)".*/\\1/p' app/build.gradle.kts | head -n1)
+          VERSION_CODE=$(sed -nE 's/.*versionCode = ([0-9]+).*/\\1/p' app/build.gradle.kts | head -n1)
+          test -n "$VERSION_NAME" && test -n "$VERSION_CODE"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG_NAME="$GITHUB_REF_NAME"
+          else
+            TAG_NAME="v${VERSION_NAME}-b${VERSION_CODE}"
+          fi
           APK_NAME="nisou4k-${VERSION_NAME}-b${VERSION_CODE}.apk"
           cp "$APK_PATH" "$APK_NAME"
           SIZE_BYTES=$(stat -c%s "$APK_NAME")
           SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           NOTES="${INPUT_NOTES:-NISOU4K v${VERSION_NAME} update (build ${VERSION_CODE}).}"
-          APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/${APK_NAME}"
-
-          python3 - <<PY
-          import json
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${APK_NAME}"
+          export VERSION_NAME VERSION_CODE APK_URL SIZE_BYTES SHA256 PUBLISHED_AT NOTES
+          python3 - <<'PY'
+          import json, os
           manifest = {
-              "versionCode": int("${VERSION_CODE}"),
-              "versionName": "${VERSION_NAME}",
-              "apkUrl": "${APK_URL}",
-              "sizeBytes": int("${SIZE_BYTES}"),
-              "sha256": "${SHA256}",
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "apkUrl": os.environ["APK_URL"],
+              "sizeBytes": int(os.environ["SIZE_BYTES"]),
+              "sha256": os.environ["SHA256"],
               "minSupportedVersionCode": 1,
               "mandatory": False,
-              "publishedAt": "${PUBLISHED_AT}",
-              "releaseNotes": """${NOTES}"""
+              "publishedAt": os.environ["PUBLISHED_AT"],
+              "releaseNotes": os.environ["NOTES"]
           }
           with open("update/release-manifest.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, indent=2, ensure_ascii=False)
-              f.write("\n")
+              f.write("\\n")
           PY
-
           echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
           echo "apk=$APK_NAME" >> "$GITHUB_OUTPUT"
           echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release with APK & manifest
+      - name: Publish GitHub Release with signed APK and manifest
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -120,11 +143,13 @@ jobs:
           body: |
             ${{ steps.meta.outputs.notes }}
 
-            SHA-256: `${{ steps.meta.outputs.sha256 }}`
+            SHA-256: \`${{ steps.meta.outputs.sha256 }}\`
           files: |
             ${{ steps.meta.outputs.apk }}
             update/release-manifest.json
+          fail_on_unmatched_files: true
 
-      - name: Clean up decoded keystore
+      - name: Clean up signing material
         if: always()
-        run: rm -f my-upload-key.jks
+        run: |
+          rm -f my-upload-key.jks .env
