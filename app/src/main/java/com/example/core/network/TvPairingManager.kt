@@ -166,7 +166,7 @@ class TvPairingServer(
     private val ttlMs: Long = DEFAULT_TTL_MS,
     private val allowLoopbackForTest: Boolean = false,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val onSubscriptionReceived: ((ImportedSubscriptionPayload) -> Unit)? = null
+    private val onSubscriptionReceived: ((ImportedSubscriptionPayload) -> Boolean)? = null
 ) {
     private val secureRandom = SecureRandom()
     private val consumedOrRevoked = AtomicBoolean(false)
@@ -347,6 +347,17 @@ class TvPairingServer(
                     return
                 }
 
+                // Do not tell the phone that transfer succeeded until the TV app has
+                // accepted and persisted the imported subscription.
+                val accepted = runCatching {
+                    onSubscriptionReceived?.invoke(parsed) ?: true
+                }.getOrDefault(false)
+                if (!accepted) {
+                    consumedOrRevoked.set(false)
+                    writeJsonResponse(out, 500, "Import Failed", """{"ok":false,"error":"tv_save_failed"}""")
+                    return
+                }
+
                 val ack = JSONObject().apply {
                     put("ok", true)
                     put("name", parsed.name)
@@ -354,10 +365,9 @@ class TvPairingServer(
                 }.toString()
                 writeJsonResponse(out, 200, "OK", ack)
 
-                Log.i(TAG, "Received paired subscription type=${parsed.type.name}")
+                Log.i(TAG, "Paired subscription accepted by TV type=${parsed.type.name}")
                 runCatching { serverSock.close() }
                 activePayload = null
-                onSubscriptionReceived?.invoke(parsed)
             }
         }
     }
