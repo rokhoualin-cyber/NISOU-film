@@ -31,6 +31,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Only install platform-tools: the runner image already ships the
+          # platforms/build-tools we need, and the legacy "tools" package that
+          # the action installs by default has been removed from the SDK repo.
+          packages: platform-tools
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
