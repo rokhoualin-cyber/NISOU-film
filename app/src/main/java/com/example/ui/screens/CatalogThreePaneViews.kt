@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -37,6 +39,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +49,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -460,8 +469,14 @@ internal fun ItemsVerticalColumn(
     onPreviewOrPlay: (MediaItemUi) -> Unit,
     onDirectPlay: (MediaItemUi) -> Unit,
     onToggleFavorite: (MediaItemUi) -> Unit,
+    onEditItem: (MediaItemUi, String, String) -> Unit,
+    onDeleteItem: (MediaItemUi) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var editingItem by remember { mutableStateOf<MediaItemUi?>(null) }
+    var deletingItem by remember { mutableStateOf<MediaItemUi?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editUrl by remember { mutableStateOf("") }
     CompositionLocalProvider(LocalLayoutDirection provides contentLayoutDirection) {
         Column(
             modifier = modifier
@@ -641,10 +656,51 @@ internal fun ItemsVerticalColumn(
                                 )
                             }
                         }
+                        IconButton(onClick = {
+                            editingItem = item
+                            editTitle = item.title
+                            editUrl = item.streamUrl
+                        }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit channel", tint = GoldBright, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { deletingItem = item }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete channel", tint = StatusError, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
         }
+    }
+
+    editingItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { editingItem = null },
+            title = { Text("Edit channel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Channel name") }, singleLine = true)
+                    OutlinedTextField(value = editUrl, onValueChange = { editUrl = it }, label = { Text("Stream URL") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onEditItem(item, editTitle, editUrl)
+                    editingItem = null
+                }, enabled = editTitle.isNotBlank() && editUrl.isNotBlank()) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editingItem = null }) { Text("Cancel") } }
+        )
+    }
+    deletingItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deletingItem = null },
+            title = { Text("Delete channel?") },
+            text = { Text("Remove ${item.title} from this subscription?") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteItem(item); deletingItem = null }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingItem = null }) { Text("Cancel") } }
+        )
     }
 }
 
