@@ -95,6 +95,7 @@ import com.example.ui.theme.StatusWarning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -121,7 +122,7 @@ private enum class PickTarget {
 @Composable
 fun QrPairingDialog(
     initialTvPairingJson: String? = null,
-    onImported: (ImportedSubscriptionPayload) -> Unit,
+    onImported: suspend (ImportedSubscriptionPayload) -> Boolean,
     onOpenManualEntry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -155,7 +156,7 @@ private fun isAndroidTvDevice(context: Context): Boolean {
 
 @Composable
 private fun TvReceivePairingDialog(
-    onSubscriptionReceived: (ImportedSubscriptionPayload) -> Unit,
+    onSubscriptionReceived: suspend (ImportedSubscriptionPayload) -> Boolean,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -168,12 +169,21 @@ private fun TvReceivePairingDialog(
 
     val pairingServer = remember {
         TvPairingServer { payload ->
-            scope.launch(Dispatchers.Main) {
-                receivedName = payload.name
-                onSubscriptionReceived(payload)
-                delay(1600L)
-                onDismiss()
-            }
+            runCatching {
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        val saved = onSubscriptionReceived(payload)
+                        if (saved) {
+                            receivedName = payload.name
+                            scope.launch {
+                                delay(1600L)
+                                onDismiss()
+                            }
+                        }
+                        saved
+                    }
+                }
+            }.getOrDefault(false)
         }
     }
 
@@ -453,7 +463,7 @@ private fun TvReceivePairingDialog(
 @Composable
 private fun PhoneSendPairingDialog(
     initialTvPairingJson: String?,
-    onSaveLocally: (ImportedSubscriptionPayload) -> Unit,
+    onSaveLocally: suspend (ImportedSubscriptionPayload) -> Boolean,
     onOpenManualEntry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -851,8 +861,12 @@ private fun PhoneSendPairingDialog(
                             isSending = false
                             when (result) {
                                 is PhonePairSendResult.Success -> {
-                                    if (saveLocallyToo) onSaveLocally(parsedSub)
-                                    successMsg = context.getString(R.string.qr_pair_phone_sent_ok, result.subscriptionName)
+                                    val localSaved = !saveLocallyToo || onSaveLocally(parsedSub)
+                                    successMsg = if (localSaved) {
+                                        context.getString(R.string.qr_pair_phone_sent_ok, result.subscriptionName)
+                                    } else {
+                                        context.getString(R.string.qr_pair_phone_err_network, "TV received the subscription, but local save failed")
+                                    }
                                 }
                                 PhonePairSendResult.InvalidPayload -> {
                                     errorMsg = context.getString(R.string.qr_pair_phone_unsupported)
