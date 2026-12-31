@@ -36,10 +36,14 @@ android {
     val builtIn1 = readEnvSecret("BUILTIN_IPTV_URL_1").ifBlank { builtInLegacy }
     val builtIn2 = readEnvSecret("BUILTIN_IPTV_URL_2")
     val builtIn3 = readEnvSecret("BUILTIN_IPTV_URL_3")
+    val builtInStalkerPortal = readEnvSecret("BUILTIN_STALKER_PORTAL")
+    val builtInStalkerMac = readEnvSecret("BUILTIN_STALKER_MAC")
     buildConfigField("String", "BUILTIN_IPTV_URL", "\"$builtInLegacy\"")
     buildConfigField("String", "BUILTIN_IPTV_URL_1", "\"$builtIn1\"")
     buildConfigField("String", "BUILTIN_IPTV_URL_2", "\"$builtIn2\"")
     buildConfigField("String", "BUILTIN_IPTV_URL_3", "\"$builtIn3\"")
+    buildConfigField("String", "BUILTIN_STALKER_PORTAL", "\"$builtInStalkerPortal\"")
+    buildConfigField("String", "BUILTIN_STALKER_MAC", "\"$builtInStalkerMac\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -100,6 +104,8 @@ secrets {
   ignoreList.add("BUILTIN_IPTV_URL_1")
   ignoreList.add("BUILTIN_IPTV_URL_2")
   ignoreList.add("BUILTIN_IPTV_URL_3")
+  ignoreList.add("BUILTIN_STALKER_PORTAL")
+  ignoreList.add("BUILTIN_STALKER_MAC")
 }
 
 // Some unused dependencies are commented out below instead of being removed.
