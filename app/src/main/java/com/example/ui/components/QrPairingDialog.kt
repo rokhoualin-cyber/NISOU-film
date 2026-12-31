@@ -120,6 +120,7 @@ private enum class PickTarget {
  */
 @Composable
 fun QrPairingDialog(
+    initialTvPairingJson: String? = null,
     onImported: (ImportedSubscriptionPayload) -> Unit,
     onOpenManualEntry: () -> Unit,
     onDismiss: () -> Unit
@@ -134,6 +135,7 @@ fun QrPairingDialog(
         )
     } else {
         PhoneSendPairingDialog(
+            initialTvPairingJson = initialTvPairingJson,
             onSaveLocally = onImported,
             onOpenManualEntry = onOpenManualEntry,
             onDismiss = onDismiss
@@ -212,7 +214,7 @@ private fun TvReceivePairingDialog(
         }
         value = true to null
         val bmp = withContext(Dispatchers.Default) {
-            QrTransferCodec.generateQrBitmap(current.toJson(), 600)
+            QrTransferCodec.generateQrBitmap(current.toPhoneLaunchUri(), 600)
         }
         value = false to bmp
     }
@@ -445,6 +447,7 @@ private fun TvReceivePairingDialog(
 
 @Composable
 private fun PhoneSendPairingDialog(
+    initialTvPairingJson: String?,
     onSaveLocally: (ImportedSubscriptionPayload) -> Unit,
     onOpenManualEntry: () -> Unit,
     onDismiss: () -> Unit
@@ -470,6 +473,16 @@ private fun PhoneSendPairingDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showManualFallback by remember { mutableStateOf(false) }
     var successMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialTvPairingJson) {
+        val pairing = initialTvPairingJson?.let { TvPairingPayload.parse(it) }
+        if (pairing != null) {
+            tvHostPort = "${pairing.host}:${pairing.port}"
+            tvToken = pairing.token
+            tvPin = pairing.pin
+            errorMsg = null
+        }
+    }
 
     fun applySubscriptionDecoded(raw: String) {
         val parsed = QrTransferCodec.parseTransferString(raw)
