@@ -5,10 +5,13 @@ import com.example.core.model.IptvError
 import com.example.core.model.MediaType
 import com.example.core.model.ProtocolType
 import com.example.core.model.VoiceCommandAction
+import com.example.core.model.formatDetailDuration
+import com.example.core.model.streamFormatLabel
 import com.example.core.network.IptvErrorMapper
 import com.example.core.network.M3uParser
 import com.example.core.network.NisouHttpClient
 import com.example.core.network.QrTransferCodec
+import com.example.core.network.XtreamClient
 import com.example.core.security.RedactedLogger
 import com.example.core.security.UpdateVerifier
 import com.example.core.voice.VoiceCommandParser
@@ -718,5 +721,81 @@ class NisouCoreUnitTest {
         assertTrue(summary!!.contains("Server: nginx/1.24"))
         assertTrue(summary.contains("Content-Type: video/mp2t"))
         assertFalse(summary.contains("HTTP/1.1"))
+    }
+
+    @Test
+    fun vodInfoJson_parsesXtreamMovieMetadataAndRuntime() {
+        val json = """
+            {
+              "info": {
+                "plot": "A lone pilot crosses a storm to save her crew.",
+                "genre": "Sci-Fi, Drama",
+                "cast": "Nora Vale, Idris Kade",
+                "releasedate": "2024-05-17",
+                "duration": "2h 5m",
+                "rating": "7.8",
+                "movie_image": "https://cdn.example/poster.jpg"
+              },
+              "movie_data": { "name": "Storm Runner" }
+            }
+        """.trimIndent()
+        val info = XtreamClient.parseVodInfoJson(
+            fallbackTitle = "Fallback Title",
+            fallbackYear = 2019,
+            rawJson = json
+        )
+        assertNotNull(info)
+        assertEquals("Storm Runner", info!!.title)
+        assertEquals("A lone pilot crosses a storm to save her crew.", info.plot)
+        assertEquals("Sci-Fi, Drama", info.genre)
+        assertEquals("Nora Vale, Idris Kade", info.cast)
+        assertEquals(2024, info.year)
+        assertEquals(7_500_000L, info.durationMs)
+        assertEquals("7.8", info.rating)
+        assertEquals("https://cdn.example/poster.jpg", info.posterUrl)
+    }
+
+    @Test
+    fun vodInfoJson_fallsBackToCatalogYearAndHandlesOddPayloads() {
+        val json = """{"info":{"description":"Only a description","duration":"112 mins"},"movie_data":{"name":"Old Film"}}"""
+        val info = XtreamClient.parseVodInfoJson("Old Film", 1999, json)
+        assertNotNull(info)
+        assertEquals("Only a description", info!!.plot)
+        assertEquals(1999, info.year)
+        assertEquals(112 * 60_000L, info.durationMs)
+        val compact = XtreamClient.parseVodInfoJson("Compact", null, """{"info":{"duration":"1h30m"}}""")
+        assertNotNull(compact)
+        assertEquals(90 * 60_000L, compact!!.durationMs)
+        val words = XtreamClient.parseVodInfoJson("Words", null, """{"info":{"duration":"1 hour 5 minutes"}}""")
+        assertNotNull(words)
+        assertEquals(65 * 60_000L, words!!.durationMs)
+        assertNull(XtreamClient.parseVodInfoJson("x", null, "{}"))
+        assertNull(XtreamClient.parseVodInfoJson("x", null, "not json"))
+    }
+
+    @Test
+    fun extractMovieIdFromUrl_onlyMatchesXtreamMovieUrls() {
+        assertEquals(
+            "98765",
+            XtreamClient.extractMovieIdFromUrl("http://panel.test:8080/movie/alice/secret/98765.mp4")
+        )
+        assertEquals(
+            "123",
+            XtreamClient.extractMovieIdFromUrl("https://panel.test:8443/movie/alice/secret/123.mkv?token=abc")
+        )
+        assertNull(XtreamClient.extractMovieIdFromUrl("http://panel.test:8080/live/alice/secret/123.ts"))
+        assertNull(XtreamClient.extractMovieIdFromUrl("http://panel.test:8080/series/alice/secret/55.mp4"))
+        assertNull(XtreamClient.extractMovieIdFromUrl("https://cdn.example/movie/file.mp4"))
+    }
+
+    @Test
+    fun mediaFormatting_labelsContainerAndRuntime() {
+        assertEquals("HLS", streamFormatLabel("http://x.test/live/a.m3u8?token=1"))
+        assertEquals("MPEG-TS", streamFormatLabel("http://x.test/live/a.ts"))
+        assertEquals("MP4", streamFormatLabel("http://x.test/movie/a.mp4"))
+        assertEquals("", streamFormatLabel("http://x.test/stream/unknown"))
+        assertEquals("45m", formatDetailDuration(45 * 60_000L))
+        assertEquals("2h 5m", formatDetailDuration(125 * 60_000L))
+        assertEquals("1m", formatDetailDuration(1_000L))
     }
 }

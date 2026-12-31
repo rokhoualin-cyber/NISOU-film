@@ -59,6 +59,8 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.model.MediaItemUi
+import com.example.core.model.formatDetailDuration
+import com.example.core.model.streamFormatLabel
 import com.example.core.network.VodInfoResult
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
@@ -407,23 +409,3 @@ private fun DetailChip(text: String, accent: Boolean = false) {
     )
 }
 
-/** Returns a factual container label from the stream URL instead of guessing video resolution. */
-internal fun streamFormatLabel(streamUrl: String): String {
-    val path = streamUrl.substringBefore('?').substringBefore('#').lowercase()
-    return when {
-        path.endsWith(".m3u8") -> "HLS"
-        path.endsWith(".mpd") -> "DASH"
-        path.endsWith(".mp4") || path.endsWith(".m4v") -> "MP4"
-        path.endsWith(".mkv") -> "MKV"
-        path.endsWith(".ts") -> "MPEG-TS"
-        path.endsWith(".avi") -> "AVI"
-        else -> ""
-    }
-}
-
-internal fun formatDetailDuration(durationMs: Long): String {
-    val totalMinutes = (durationMs / 60_000L).coerceAtLeast(1L)
-    val hours = totalMinutes / 60L
-    val minutes = totalMinutes % 60L
-    return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
-}

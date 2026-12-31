@@ -92,6 +92,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
@@ -265,6 +268,24 @@ fun PlayerScreen(
             delay(80L)
             runCatching { rootFocus.requestFocus() }
         }
+    }
+
+    // Player lifecycle: leaving the app pauses playback unless we are in Picture-in-Picture.
+    // Returning to the app never auto-resumes behind the user's back.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                val inPip = activity?.isInPictureInPictureMode == true
+                val currentlyPlaying =
+                    (controller.playbackState.value as? PlaybackUiState.Ready)?.isPlaying == true
+                if (!inPip && currentlyPlaying) {
+                    runCatching { controller.pause() }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(controller) {

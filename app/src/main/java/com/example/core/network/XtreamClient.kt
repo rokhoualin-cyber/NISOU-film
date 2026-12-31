@@ -531,11 +531,15 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 val c = clock.groupValues[3].toLongOrNull()
                 return if (c != null) (a * 3600L + b * 60L + c) * 1000L else (a * 60L + b) * 1000L
             }
-            val mins = Regex("""(\d+)\s*(?:min|mins|minute|minutes)""").find(clean)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                ?: Regex("""^\s*(\d+)\s*m\s*$""").find(clean)?.groupValues?.getOrNull(1)?.toLongOrNull()
-            if (mins != null) return mins * 60_000L
-            val hours = Regex("""(\d+)\s*h""").find(clean)?.groupValues?.getOrNull(1)?.toLongOrNull()
-            if (hours != null) return hours * 3_600_000L
+            // Plain integer is treated as minutes (some panels return "112" instead of "112 mins").
+            if (Regex("""^\s*\d{1,4}\s*$""").matches(clean)) {
+                return clean.trim().toLong() * 60_000L
+            }
+            val hours = Regex("""(\d+)\s*h(?:ours?|rs?)?(?![a-z])""").find(clean)
+                ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            val mins = Regex("""(\d+)\s*(?:minutes?|mins?|m)(?![a-z])""").find(clean)
+                ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            if (hours > 0L || mins > 0L) return (hours * 3_600_000L) + (mins * 60_000L)
             return 0L
         }
 

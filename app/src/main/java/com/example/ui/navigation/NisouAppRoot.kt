@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -108,6 +109,8 @@ fun NisouAppRoot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHost = remember { SnackbarHostState() }
+    // Hoisted so returning to Home keeps the user's exact browsing position.
+    val homeListState = rememberLazyListState()
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
@@ -244,7 +247,8 @@ fun NisouAppRoot(
                     onNavigate = viewModel::navigateTo,
                     onPlay = viewModel::openFromHome,
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onSyncLive = { viewModel.syncSectionOnDemand(AppSection.LIVE_TV) }
+                    onSyncLive = { viewModel.syncSectionOnDemand(AppSection.LIVE_TV) },
+                    listState = homeListState
                 )
                 AppSection.SEARCH -> SearchScreen(
                     filters = searchFilters,

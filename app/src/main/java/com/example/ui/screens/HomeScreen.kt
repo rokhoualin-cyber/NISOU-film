@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +77,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaTileCard
 import com.example.ui.components.MoviePosterCard
 import com.example.ui.components.SectionTitleRow
+import com.example.core.model.formatDetailDuration
 import com.example.ui.components.StatusPill
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.EmeraldAbyss
@@ -98,7 +101,8 @@ private data class HeroSlide(
     val backdropRes: Int,
     val badge: String,
     val targetSection: AppSection,
-    val accent: Color
+    val accent: Color,
+    val item: MediaItemUi? = null
 )
 
 @Composable
@@ -114,18 +118,39 @@ fun HomeScreen(
     onSyncLive: () -> Unit,
     movies: List<MediaItemUi> = emptyList(),
     series: List<MediaItemUi> = emptyList(),
-    recommendations: List<MediaItemUi> = emptyList()
+    recommendations: List<MediaItemUi> = emptyList(),
+    listState: LazyListState = rememberLazyListState()
 ) {
-    val slides = remember {
+    val editorialSlides = remember {
         listOf(
             HeroSlide(R.drawable.img_royal_hero, "4K / 8K ROYAL CINEMA", AppSection.CINEMA, GoldPrimary),
             HeroSlide(R.drawable.img_emerald_cinema, "HDR10 · DOLBY READY", AppSection.MOVIES, EmeraldGlow),
             HeroSlide(R.drawable.img_royal_arena, "LIVE ARENA BROADCAST", AppSection.SPORTS, RoyalHighlight)
         )
     }
+    // Real featured titles from the user's library rotate in the hero banner; editorial artwork
+    // is only used while the catalog is still empty (e.g. first sync or no subscription).
+    val featuredSlides = remember(continueWatching, favorites, movies, series, livePreview) {
+        val pool = (continueWatching + favorites + series + movies + livePreview)
+            .distinctBy { it.id }
+            .take(5)
+        pool.map { item ->
+            val (res, accent, section) = when (item.mediaType) {
+                MediaType.MOVIE -> Triple(R.drawable.img_emerald_cinema, GoldPrimary, AppSection.MOVIES)
+                MediaType.SERIES -> Triple(R.drawable.img_royal_hero, GoldBright, AppSection.SERIES)
+                MediaType.LIVE -> Triple(R.drawable.img_royal_arena, RoyalHighlight, AppSection.LIVE_TV)
+            }
+            HeroSlide(res, item.mediaType.name, section, accent, item)
+        }
+    }
+    val slides = if (featuredSlides.isNotEmpty()) featuredSlides else editorialSlides
     var slideIndex by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(slides.size) {
+        if (slideIndex > slides.lastIndex) slideIndex = 0
+    }
+    LaunchedEffect(slides.size) {
+        if (slides.size <= 1) return@LaunchedEffect
         while (true) {
             delay(6000L)
             slideIndex = (slideIndex + 1) % slides.size
@@ -140,8 +165,8 @@ fun HomeScreen(
         label = "zoom"
     )
 
-    val activeSlide = slides[slideIndex]
-    val featuredItem = continueWatching.firstOrNull() ?: favorites.firstOrNull() ?: livePreview.firstOrNull()
+    val activeSlide = slides[slideIndex.coerceIn(0, slides.lastIndex)]
+    val featuredItem = activeSlide.item
     val featuredResumeFraction = featuredItem?.let { item ->
         if (item.mediaType != MediaType.LIVE && item.resumePositionMs > 2_000L && item.durationMs > 0L) {
             (item.resumePositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -164,6 +189,7 @@ fun HomeScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("home_screen"),
@@ -179,7 +205,7 @@ fun HomeScreen(
             ) {
                 Crossfade(targetState = activeSlide, animationSpec = tween(900), label = "hero_bg") { slide ->
                     val previewPainter = if (LocalInspectionMode.current) painterResource(slide.backdropRes) else null
-                    val model: Any = featuredItem?.logoUrl?.takeIf { it.isNotBlank() && slideIndex == 0 }
+                    val model: Any = slide.item?.logoUrl?.takeIf { it.isNotBlank() }
                         ?: slide.backdropRes
                     AsyncImage(
                         model = model,
@@ -276,7 +302,12 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = activeSlide.badge,
+                                text = when (featuredItem?.mediaType) {
+                                    MediaType.MOVIE -> stringResource(R.string.sec_movies).uppercase()
+                                    MediaType.SERIES -> stringResource(R.string.sec_series).uppercase()
+                                    MediaType.LIVE -> stringResource(R.string.sec_live_tv).uppercase()
+                                    null -> activeSlide.badge
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = RoyalMidnight,
@@ -295,7 +326,7 @@ fun HomeScreen(
                         }
 
                         Text(
-                            text = featuredItem?.title ?: activeSubscription?.name ?: "NISOU4K",
+                            text = featuredItem?.title ?: stringResource(activeSlide.targetSection.titleRes),
                             style = MaterialTheme.typography.displayLarge,
                             color = SilverBright,
                             fontWeight = FontWeight.Bold,
@@ -305,8 +336,12 @@ fun HomeScreen(
 
                         Text(
                             text = if (featuredItem != null) {
-                                "${featuredItem.category.ifBlank { featuredItem.sectionTag }} · ${featuredItem.languageTag}" +
-                                    (featuredItem.year?.let { " · $it" }.orEmpty())
+                                val primaryMeta = featuredItem.category.ifBlank { featuredItem.sectionTag }
+                                val durationMeta = if (featuredItem.mediaType != MediaType.LIVE && featuredItem.durationMs > 0L) {
+                                    " · ${formatDetailDuration(featuredItem.durationMs)}"
+                                } else ""
+                                "$primaryMeta · ${featuredItem.languageTag}" +
+                                    (featuredItem.year?.let { " · $it" }.orEmpty()) + durationMeta
                             } else if (activeSubscription != null) {
                                 val totalLoaded = activeSubscription.liveCount + activeSubscription.movieCount + activeSubscription.seriesCount
                                 if (activeSubscription.status == SubscriptionStatus.ERROR && totalLoaded == 0) {

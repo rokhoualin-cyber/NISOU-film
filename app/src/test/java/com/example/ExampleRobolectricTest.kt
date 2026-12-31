@@ -362,9 +362,11 @@ class ExampleRobolectricTest {
                 subscriptionId = subId,
                 settings = com.example.core.model.UserSettings(connectionTimeoutSec = 5)
             )
-            assertNull(verify.error)
-            assertEquals(0, getPhpHits.get())
-            org.junit.Assert.assertTrue(playerApiHits.get() >= 2)
+            val verifyDiag = "verify.error=${verify.error?.let { "${it::class.simpleName}:${it.code}:${it.title}" }} " +
+                "getPhpHits=${getPhpHits.get()} playerApiHits=${playerApiHits.get()}"
+            assertNull(verifyDiag, verify.error)
+            assertEquals(verifyDiag, 0, getPhpHits.get())
+            org.junit.Assert.assertTrue(verifyDiag, playerApiHits.get() >= 2)
 
             val sync = repo.syncAllCatalog(
                 subscriptionId = subId,
