@@ -145,7 +145,12 @@ fun QrPairingDialog(
 
 private fun isAndroidTvDevice(context: Context): Boolean {
     val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    val reportsTelevisionMode =
+        uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    // Some Google TV / Android TV builds report UI_MODE_TYPE_NORMAL despite being TV devices.
+    // Leanback is the platform feature flag used by the launcher and is a reliable fallback.
+    val supportsLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    return reportsTelevisionMode || supportsLeanback
 }
 
 @Composable
