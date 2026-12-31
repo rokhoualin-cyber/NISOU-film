@@ -1,7 +1,6 @@
 package com.example.core.network
 
 import android.util.Log
-import android.net.Uri
 import com.example.core.model.ProtocolType
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -16,6 +15,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.URL
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -38,7 +40,7 @@ data class TvPairingPayload(
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtEpochMs
 
-    fun toPhoneLaunchUri(): String = "nisou4k://pair?data=${Uri.encode(toJson())}"
+    fun toPhoneLaunchUri(): String = "nisou4k://pair?data=${URLEncoder.encode(toJson(), "UTF-8")}"
 
     fun toJson(): String = JSONObject().apply {
         put("app", PAIRING_APP_ID)
@@ -59,7 +61,12 @@ data class TvPairingPayload(
         fun parse(raw: String, allowLoopback: Boolean = false): TvPairingPayload? {
             val input = raw.trim()
             if (input.startsWith("nisou4k://pair", ignoreCase = true)) {
-                val encoded = runCatching { Uri.parse(input).getQueryParameter("data") }.getOrNull() ?: return null
+                val encoded = runCatching {
+                    URI(input).rawQuery.orEmpty().split("&")
+                        .firstOrNull { it.startsWith("data=") }
+                        ?.substringAfter("data=")
+                        ?.let { URLDecoder.decode(it, "UTF-8") }
+                }.getOrNull() ?: return null
                 return parse(encoded, allowLoopback)
             }
             val trimmed = raw
