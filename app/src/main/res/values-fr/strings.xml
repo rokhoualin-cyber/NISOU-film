@@ -70,7 +70,7 @@
     <string name="player_previous">Précédent</string>
     <string name="player_next">Suivant</string>
     <string name="player_retry_stream">Relancer le flux</string>
-    <string name="player_error_456_hint">Le serveur IPTV a refusé ce flux (HTTP 456/458). Cela arrive souvent lorsque la limite de connexions simultanées est atteinte, qu\'un VPN/IP est bloqué, ou que le format est rejeté. Les deux moteurs OkHttp et Native HTTP (VLC / Smarters / TiviMate / FFmpeg + HLS / TS / Direct) ont été essayés automatiquement.</string>
+<string name="player_error_456_hint">Le serveur IPTV a refusé ce flux (HTTP 456/458). Cela peut venir d'une limite de connexions, d'un blocage IP/VPN ou d'un refus du fournisseur. Un seul autre chemin HLS/TS est testé si disponible, sans changer le User-Agent ni le transport. Si le serveur le refuse aussi, vérifiez l'accès auprès du fournisseur.</string>
     <string name="player_error_max_conn">Votre compte a atteint le nombre maximum de connexions simultanées ! Fermez le flux sur les autres appareils et attendez 1 à 2 minutes.</string>
     <string name="player_error_account_blocked">Le panneau du fournisseur signale un problème sur le statut de votre compte.</string>
     <string name="player_diag_title">Diagnostic Serveur &amp; Flux</string>
