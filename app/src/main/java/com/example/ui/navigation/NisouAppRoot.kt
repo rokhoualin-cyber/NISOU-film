@@ -82,6 +82,7 @@ import com.example.ui.components.NisouBrandWordmark
 import com.example.ui.components.PrivateVaultDialog
 import com.example.ui.components.RoyalAmbientBackdrop
 import com.example.ui.components.SeriesDetailDialog
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.UpdateStatusBanner
 import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.HelpSupportScreen
@@ -140,7 +141,7 @@ fun NisouAppRoot(
     val isLoadingSeries by viewModel.isLoadingSeries.collectAsStateWithLifecycle()
     val seriesError by viewModel.seriesError.collectAsStateWithLifecycle()
     val searchFilters by viewModel.searchFilters.collectAsStateWithLifecycle()
-    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val searchResults = viewModel.searchResults.collectAsLazyPagingItems()
     val continueWatching by viewModel.homeContinueWatching.collectAsStateWithLifecycle()
     val favorites by viewModel.homeFavorites.collectAsStateWithLifecycle()
     val livePreview by viewModel.homeLivePreview.collectAsStateWithLifecycle()
@@ -407,7 +408,7 @@ fun NisouAppRoot(
                     }
                 }
             } else {
-                // Modern Phone Shell: Sleek Royal Glass Drawer (all 20 sections) + Floating Pill Bottom Nav
+                // Modern Phone Shell: Sleek Royal Glass Drawer (all 21 sections) + Floating Pill Bottom Nav
                 val drawerState = rememberDrawerState(DrawerValue.Closed)
                 val bottomItems = listOf(
                     AppSection.HOME,
@@ -550,7 +551,7 @@ fun NisouAppRoot(
             }
         }
 
-        // Non-intrusive Auto-Update Banner (hidden when up to date)
+        // Non-intrusive Auto-Update Banner (hidden when up to date or while update dialog is open)
         UpdateStatusBanner(
             state = updateState,
             onInstall = viewModel::installReadyUpdate,
@@ -560,6 +561,15 @@ fun NisouAppRoot(
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 56.dp)
+        )
+
+        // Elegant TV-friendly OTA Update Dialog (only shown when a newer verified release exists)
+        UpdateAvailableDialog(
+            state = updateState,
+            onUpdateNow = viewModel::startPendingUpdateDownload,
+            onInstall = viewModel::installReadyUpdate,
+            onRetry = viewModel::retryUpdateDownload,
+            onLater = viewModel::dismissUpdateDialog
         )
 
         // Series Seasons & Episodes Modal Sheet

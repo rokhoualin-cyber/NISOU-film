@@ -118,6 +118,7 @@ class Nisou4kApp : Application(), ImageLoaderFactory {
                             repository.syncAllCatalog(id, settings)
                         }
                     }
+                    runCatching { container.kidsRepository.refreshFullIndex() }
                 }
             } finally {
                 BuiltInCatalogSyncState.setSyncing(false)

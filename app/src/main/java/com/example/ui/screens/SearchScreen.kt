@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -8,16 +9,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -31,6 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import com.example.R
 import com.example.core.model.MediaItemUi
 import com.example.ui.components.EmptyStatePanel
@@ -43,7 +49,7 @@ import com.example.ui.viewmodel.SearchFilters
 @Composable
 fun SearchScreen(
     filters: SearchFilters,
-    results: List<MediaItemUi>,
+    results: LazyPagingItems<MediaItemUi>,
     hasActiveSubscription: Boolean,
     onUpdateFilters: ((SearchFilters) -> SearchFilters) -> Unit,
     onRequestVoice: () -> Unit,
@@ -168,7 +174,7 @@ fun SearchScreen(
                 onAction = onGoToSubscriptions,
                 artworkRes = com.example.R.drawable.img_royal_arena
             )
-        } else if (results.isEmpty()) {
+        } else if (results.itemCount == 0 && results.loadState.refresh !is LoadState.Loading) {
             EmptyStatePanel(
                 title = stringResource(R.string.empty_section_title),
                 description = stringResource(R.string.empty_search_prompt),
@@ -182,8 +188,30 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(results, key = { it.id }) { item ->
-                    MediaTileCard(item = item, onPlay = onPlay, onToggleFavorite = onToggleFavorite)
+                items(
+                    count = results.itemCount,
+                    key = results.itemKey { it.id }
+                ) { index ->
+                    val item = results[index]
+                    if (item != null) {
+                        MediaTileCard(item = item, onPlay = onPlay, onToggleFavorite = onToggleFavorite)
+                    }
+                }
+                if (results.loadState.append is LoadState.Loading) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_append_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = GoldPrimary,
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -265,6 +265,7 @@ class UpdateSystemRobolectricTest {
         val coordinator = UpdateCoordinator(
             context = context,
             manifestUrl = "http://127.0.0.1:${server.localPort}/manifest.json",
+            githubLatestReleaseUrl = "",
             remoteConfigManager = remoteCfg,
             downloader = downloader,
             logStore = UpdateLogStore(context),
@@ -280,6 +281,7 @@ class UpdateSystemRobolectricTest {
             coordinator.checkAndDownloadIfAvailable(
                 manual = false,
                 reason = "test_valid",
+                autoStartDownload = true,
                 customVerifier = { file, manifest ->
                     assertTrue(UpdateVerifier.verifyChecksum(file, manifest.sha256))
                     UpdateVerificationResult.Valid(context.packageName, 2L, "1.1", realSha, "a".repeat(64))
@@ -301,7 +303,11 @@ class UpdateSystemRobolectricTest {
 
             // 2. Tampered SHA-256 rejected and deleted immediately
             mode.set(1)
-            coordinator.checkAndDownloadIfAvailable(manual = true, reason = "test_tampered")
+            coordinator.checkAndDownloadIfAvailable(
+                manual = true,
+                reason = "test_tampered",
+                autoStartDownload = true
+            )
             val failed = coordinator.state.value
             assertEquals(UpdateStage.FAILED, failed.stage)
             assertFalse(failed.signatureVerified)
@@ -434,6 +440,161 @@ class UpdateSystemRobolectricTest {
         } finally {
             dbManager.clearAllCaches()
             master.close()
+        }
+    }
+
+    @Test
+    fun updateVerifier_parsesGithubLatestReleaseAndRejectsDraftOrUntrustedOrMissingSha() {
+        val validSha = "c".repeat(64)
+        val validJson = """
+            {
+              "tag_name": "v1.4+12",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-12-31T10:00:00Z",
+              "body": "Fixed TV player stability and improved D-pad focus.",
+              "assets": [
+                {
+                  "name": "nisou4k-1.4-b12.apk",
+                  "size": 34500123,
+                  "digest": "sha256:$validSha",
+                  "browser_download_url": "https://github.com/rokhoualin-cyber/NISOU-film/releases/download/v1.4+12/nisou4k-1.4-b12.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = UpdateVerifier.parseGithubLatestReleaseJson(validJson).getOrThrow()
+        assertEquals(12, parsed.versionCode)
+        assertEquals("1.4", parsed.versionName)
+        assertEquals(validSha, parsed.sha256)
+        assertEquals(34500123L, parsed.sizeBytes)
+        assertTrue(parsed.releaseNotes.contains("TV player"))
+
+        // Tag parser variants
+        assertEquals("2.0" to 5, UpdateVerifier.parseReleaseTag("v2.0+5"))
+        assertEquals("2.1.3" to 20103, UpdateVerifier.parseReleaseTag("v2.1.3"))
+        assertEquals("1.5" to 9, UpdateVerifier.parseReleaseTag("v1.5-b9"))
+
+        // Draft rejected
+        val draftJson = validJson.replace("\"draft\": false", "\"draft\": true")
+        assertTrue(UpdateVerifier.parseGithubLatestReleaseJson(draftJson).isFailure)
+
+        // Wrong repository rejected
+        val wrongRepo = validJson.replace("rokhoualin-cyber/NISOU-film", "attacker/clone-repo")
+        assertTrue(UpdateVerifier.parseGithubLatestReleaseJson(wrongRepo).isFailure)
+
+        // Missing SHA-256 rejected
+        val noSha = validJson.replace("\"digest\": \"sha256:$validSha\",", "")
+        assertTrue(UpdateVerifier.parseGithubLatestReleaseJson(noSha).isFailure)
+    }
+
+    @Test
+    fun updateCoordinator_fallsBackToGithubReleasesAndPromptsDialogBeforeDownloading() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val apkBytes = "NISOU4K-GH-RELEASE-APK".toByteArray()
+        val realSha = UpdateVerifier.sha256Hex(apkBytes)
+        val apkRequested = AtomicBoolean(false)
+
+        val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        val running = AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                        if (path.contains("manifest")) {
+                            val resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                            it.getOutputStream().flush()
+                        } else if (path.contains("releases/latest")) {
+                            val json = """
+                                {
+                                  "tag_name": "v2.0+5",
+                                  "draft": false,
+                                  "prerelease": false,
+                                  "body": "OTA dialog support & playback fixes",
+                                  "assets": [
+                                    {
+                                      "name": "nisou4k-2.0-b5.apk",
+                                      "size": ${apkBytes.size},
+                                      "digest": "sha256:$realSha",
+                                      "browser_download_url": "http://127.0.0.1:${server.localPort}/nisou4k-2.0-b5.apk"
+                                    }
+                                  ]
+                                }
+                            """.trimIndent().toByteArray(Charsets.UTF_8)
+                            val resp = "HTTP/1.1 200 OK\r\nContent-Length: ${json.size}\r\nConnection: close\r\n\r\n"
+                            it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                            it.getOutputStream().write(json)
+                            it.getOutputStream().flush()
+                        } else {
+                            apkRequested.set(true)
+                            val resp = "HTTP/1.1 200 OK\r\nContent-Length: ${apkBytes.size}\r\nConnection: close\r\n\r\n"
+                            it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                            it.getOutputStream().write(apkBytes)
+                            it.getOutputStream().flush()
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val testClient = UpdateEndpoints.createUpdateHttpClient(allowLoopbackForTests = true)
+        val downloader = ApkUpdateDownloader(context, client = testClient, allowLoopbackForTests = true)
+        val coordinator = UpdateCoordinator(
+            context = context,
+            manifestUrl = "http://127.0.0.1:${server.localPort}/manifest.json",
+            githubLatestReleaseUrl = "http://127.0.0.1:${server.localPort}/releases/latest",
+            remoteConfigManager = RemoteConfigManager(context, "http://127.0.0.1:${server.localPort}/cfg.json", testClient, true),
+            downloader = downloader,
+            logStore = UpdateLogStore(context),
+            httpClient = testClient,
+            allowLoopbackForTests = true,
+            installedVersionCode = 1,
+            installedVersionName = "1.0"
+        )
+
+        try {
+            // Startup check shows dialog WITHOUT downloading before user clicks "Update Now"
+            coordinator.checkAndDownloadIfAvailable(manual = false, reason = "startup", autoStartDownload = false)
+            val prompted = coordinator.state.value
+            assertEquals(UpdateStage.UPDATE_AVAILABLE, prompted.stage)
+            assertTrue(prompted.showUpdateDialog)
+            assertFalse(prompted.showBanner)
+            assertFalse(apkRequested.get())
+            assertEquals("2.0", prompted.latestVersion)
+            assertEquals(5, prompted.latestVersionCode)
+            assertTrue(prompted.releaseNotes.orEmpty().contains("OTA dialog"))
+
+            // Pressing "Later" hides dialog cleanly
+            coordinator.dismissUpdateDialog()
+            assertFalse(coordinator.state.value.showUpdateDialog)
+            assertFalse(coordinator.state.value.showBanner)
+
+            // Pressing "Update Now" downloads and verifies from the GitHub Release asset URL
+            coordinator.startPendingUpdateDownload { file, manifest ->
+                assertTrue(UpdateVerifier.verifyChecksum(file, manifest.sha256))
+                UpdateVerificationResult.Valid(context.packageName, 5L, "2.0", realSha, "a".repeat(64))
+            }
+            assertTrue(apkRequested.get())
+            val finalState = coordinator.state.value
+            assertTrue(finalState.stage == UpdateStage.READY_TO_INSTALL || finalState.stage == UpdateStage.PERMISSION_REQUIRED)
+            assertTrue(finalState.signatureVerified)
+        } finally {
+            running.set(false)
+            server.close()
+            downloader.cleanupOldApks(null)
         }
     }
 }

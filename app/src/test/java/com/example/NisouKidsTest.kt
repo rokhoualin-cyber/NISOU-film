@@ -349,4 +349,16 @@ class NisouKidsTest {
         assertEquals("https://example.com", item.httpHeaders["Origin"])
         assertEquals(1L, item.subscriptionId)
     }
+
+    @Test
+    fun classifier_assignsExpectedAgeGroups() {
+        val preschool = KidsChannelClassifier.classify("UK: CBeebies HD", category = "Kids")
+        assertEquals(com.example.core.kids.KidsAgeGroup.PRESCHOOL_2_5, preschool!!.ageGroup)
+
+        val cartoon = KidsChannelClassifier.classify("FR: Disney Channel HD", category = "Kids")
+        assertEquals(com.example.core.kids.KidsAgeGroup.KIDS_6_9, cartoon!!.ageGroup)
+
+        val anime = KidsChannelClassifier.classify("Anime Action TV", category = "Anime")
+        assertEquals(com.example.core.kids.KidsAgeGroup.YOUTH_10_PLUS, anime!!.ageGroup)
+    }
 }

@@ -34,6 +34,16 @@ object BuiltInSubscription {
     fun displayName(summary: SubscriptionSummary): String =
         if (isBuiltIn(summary)) NAME else summary.name
 
+    /** Clean user-facing card title without internal trailing marker or raw credentials. */
+    fun subscriptionCardTitle(summary: SubscriptionSummary): String {
+        val clean = summary.name.trim()
+        return when {
+            clean.startsWith(LEGACY_PREFIX) -> clean.removePrefix(LEGACY_PREFIX).trim().ifBlank { NAME }
+            clean.endsWith(MARKER_SUFFIX) -> clean.removeSuffix(MARKER_SUFFIX).trim().ifBlank { NAME }
+            else -> clean.ifBlank { NAME }
+        }
+    }
+
     /**
      * Accepts either a plain M3U/get.php URL or a bare provider host. Xtream `get.php`
      * links are recognized by the repository and verified through player_api.php.

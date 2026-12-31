@@ -356,70 +356,123 @@ class SubscriptionRepository(
         val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
         var fatalError: IptvError? = null
         var partialError: IptvError? = null
+        var allPagesCompleted = true
+
+        suspend fun insertBatch(batch: List<MediaItemUi>) {
+            if (batch.isNotEmpty()) mediaDao.insertAllIgnore(batch.map { it.toEntity() })
+        }
 
         when (summary.type) {
             ProtocolType.XTREAM -> {
                 val xtream = XtreamClient(client)
                 // STRICT ORDER: Load Live FIRST. Do NOT request Movies/Series if Live fails!
-                val (liveItems, liveErr) = xtream.fetchLiveStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                if (liveErr != null && liveItems.isEmpty()) {
-                    fatalError = liveErr
+                val liveRes = xtream.fetchLiveStreamsStreaming(
+                    subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch
+                )
+                if (!liveRes.completedAllItems) allPagesCompleted = false
+                if (liveRes.error != null && liveRes.itemCount == 0) {
+                    fatalError = liveRes.error
                 } else {
-                    if (liveItems.isNotEmpty()) mediaDao.insertAllIgnore(liveItems.map { it.toEntity() })
+                    if (liveRes.error != null) partialError = liveRes.error
                     kotlinx.coroutines.delay(350L)
-                    val (movieItems, movieErr) = xtream.fetchVodStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                    if (movieItems.isNotEmpty()) mediaDao.insertAllIgnore(movieItems.map { it.toEntity() })
-                    else if (movieErr != null) partialError = movieErr
+                    val movieRes = xtream.fetchVodStreamsStreaming(
+                        subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch
+                    )
+                    if (!movieRes.completedAllItems) allPagesCompleted = false
+                    if (movieRes.error != null && partialError == null) partialError = movieRes.error
 
                     kotlinx.coroutines.delay(350L)
-                    val (seriesItems, seriesErr) = xtream.fetchSeries(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                    if (seriesItems.isNotEmpty()) mediaDao.insertAllIgnore(seriesItems.map { it.toEntity() })
-                    else if (seriesErr != null && partialError == null) partialError = seriesErr
+                    val seriesRes = xtream.fetchSeriesStreaming(
+                        subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch
+                    )
+                    if (!seriesRes.completedAllItems) allPagesCompleted = false
+                    if (seriesRes.error != null && partialError == null) partialError = seriesRes.error
 
-                    if (liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty()) {
-                        fatalError = liveErr ?: movieErr ?: seriesErr ?: IptvError.EmptyResponse()
+                    if (liveRes.itemCount == 0 && movieRes.itemCount == 0 && seriesRes.itemCount == 0) {
+                        fatalError = liveRes.error ?: movieRes.error ?: seriesRes.error ?: IptvError.EmptyResponse()
                     }
                 }
             }
             ProtocolType.STALKER -> {
-                val (items, err) = StalkerClient(client).fetchLiveChannels(subscriptionId, summary.serverUrl, summary.macAddress)
-                if (items.isNotEmpty()) mediaDao.insertAllIgnore(items.map { it.toEntity() })
-                else fatalError = err ?: IptvError.EmptyResponse()
+                val stalker = StalkerClient(client)
+                val liveRes = stalker.fetchLiveChannelsStreaming(
+                    subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch
+                )
+                if (!liveRes.completedAllPages) allPagesCompleted = false
+                if (liveRes.error != null && liveRes.itemCount == 0) {
+                    fatalError = liveRes.error
+                } else {
+                    if (liveRes.error != null) partialError = liveRes.error
+                    kotlinx.coroutines.delay(300L)
+                    val vodRes = stalker.fetchVodStreaming(
+                        subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch
+                    )
+                    if (!vodRes.completedAllPages) allPagesCompleted = false
+                    if (vodRes.error != null && vodRes.itemCount == 0 && partialError == null) {
+                        // Many Stalker portals only expose live channels; treat missing VOD as optional if live succeeded
+                    } else if (vodRes.error != null && partialError == null) {
+                        partialError = vodRes.error
+                    }
+                    kotlinx.coroutines.delay(300L)
+                    val seriesRes = stalker.fetchSeriesStreaming(
+                        subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch
+                    )
+                    if (!seriesRes.completedAllPages) allPagesCompleted = false
+                    if (seriesRes.error != null && seriesRes.itemCount > 0 && partialError == null) {
+                        partialError = seriesRes.error
+                    }
+                    if (liveRes.itemCount == 0 && vodRes.itemCount == 0 && seriesRes.itemCount == 0) {
+                        fatalError = liveRes.error ?: vodRes.error ?: seriesRes.error ?: IptvError.EmptyResponse()
+                    }
+                }
             }
             ProtocolType.M3U, ProtocolType.M3U8 -> {
                 val parsedXtream = parseXtreamGetPhp(summary.serverUrl)
                 if (parsedXtream != null) {
                     // Fast path: Xtream player_api.php avoids PHP stalling on huge get.php M3U files.
-                    // STRICT ORDER: Load Live FIRST. Do NOT fetch Movies/Series if Live fails!
                     val xtream = XtreamClient(playlistClient)
-                    val (liveItems, liveErr) = xtream.fetchLiveStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
-                    if (liveErr != null && liveItems.isEmpty()) {
-                        // Fall back cleanly to direct M3U fetch on same exact URL (never mutated!)
-                        val (m3uItems, m3uErr) = fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
-                        if (m3uItems.isNotEmpty()) mediaDao.insertAllIgnore(m3uItems.map { it.toEntity() })
-                        else fatalError = m3uErr ?: liveErr
+                    val liveRes = xtream.fetchLiveStreamsStreaming(
+                        subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!, batchSize = 400, onBatch = ::insertBatch
+                    )
+                    if (liveRes.error != null && liveRes.itemCount == 0) {
+                        val m3uRes = fetchM3uStreamingWithFallback(
+                            playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId, ::insertBatch
+                        )
+                        allPagesCompleted = m3uRes.completedAllItems
+                        if (m3uRes.itemCount == 0) fatalError = m3uRes.error ?: liveRes.error
+                        else if (m3uRes.error != null) partialError = m3uRes.error
                     } else {
-                        if (liveItems.isNotEmpty()) mediaDao.insertAllIgnore(liveItems.map { it.toEntity() })
+                        if (!liveRes.completedAllItems) allPagesCompleted = false
+                        if (liveRes.error != null) partialError = liveRes.error
                         kotlinx.coroutines.delay(350L)
-                        val (movieItems, movieErr) = xtream.fetchVodStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username, parsedXtream.password)
-                        if (movieItems.isNotEmpty()) mediaDao.insertAllIgnore(movieItems.map { it.toEntity() })
-                        else if (movieErr != null) partialError = movieErr
+                        val movieRes = xtream.fetchVodStreamsStreaming(
+                            subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username, parsedXtream.password, batchSize = 400, onBatch = ::insertBatch
+                        )
+                        if (!movieRes.completedAllItems) allPagesCompleted = false
+                        if (movieRes.error != null && partialError == null) partialError = movieRes.error
 
                         kotlinx.coroutines.delay(350L)
-                        val (seriesItems, seriesErr) = xtream.fetchSeries(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username, parsedXtream.password)
-                        if (seriesItems.isNotEmpty()) mediaDao.insertAllIgnore(seriesItems.map { it.toEntity() })
-                        else if (seriesErr != null && partialError == null) partialError = seriesErr
+                        val seriesRes = xtream.fetchSeriesStreaming(
+                            subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username, parsedXtream.password, batchSize = 400, onBatch = ::insertBatch
+                        )
+                        if (!seriesRes.completedAllItems) allPagesCompleted = false
+                        if (seriesRes.error != null && partialError == null) partialError = seriesRes.error
 
-                        if (liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty()) {
-                            val (m3uItems, m3uErr) = fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
-                            if (m3uItems.isNotEmpty()) mediaDao.insertAllIgnore(m3uItems.map { it.toEntity() })
-                            else fatalError = m3uErr ?: liveErr ?: movieErr ?: seriesErr ?: IptvError.EmptyResponse()
+                        if (liveRes.itemCount == 0 && movieRes.itemCount == 0 && seriesRes.itemCount == 0) {
+                            val m3uRes = fetchM3uStreamingWithFallback(
+                                playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId, ::insertBatch
+                            )
+                            allPagesCompleted = m3uRes.completedAllItems
+                            if (m3uRes.itemCount == 0) fatalError = m3uRes.error ?: liveRes.error ?: movieRes.error ?: seriesRes.error ?: IptvError.EmptyResponse()
                         }
                     }
                 } else {
-                    val (items, err) = fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
-                    if (items.isNotEmpty()) mediaDao.insertAllIgnore(items.map { it.toEntity() })
-                    else fatalError = err ?: IptvError.EmptyResponse()
+                    val m3uRes = fetchM3uStreamingWithFallback(
+                        playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId, ::insertBatch
+                    )
+                    allPagesCompleted = m3uRes.completedAllItems
+                    if (m3uRes.itemCount == 0) fatalError = m3uRes.error ?: IptvError.EmptyResponse()
+                    else if (m3uRes.error != null) partialError = m3uRes.error
                 }
             }
         }
@@ -441,7 +494,7 @@ class SubscriptionRepository(
                     seriesCount = seriesCount
                 )
             )
-            CatalogSyncResult(liveCount, movieCount, seriesCount, fatalError)
+            CatalogSyncResult(liveCount, movieCount, seriesCount, fatalError, completedAllPages = false)
         } else {
             dao.update(
                 entity.copy(
@@ -455,7 +508,7 @@ class SubscriptionRepository(
                     seriesCount = seriesCount
                 )
             )
-            CatalogSyncResult(liveCount, movieCount, seriesCount, partialError)
+            CatalogSyncResult(liveCount, movieCount, seriesCount, partialError, completedAllPages = allPagesCompleted && partialError == null)
         }
         } finally {
             // Catalog clients are single-sync resources; don't retain idle pools after sync.
@@ -624,36 +677,51 @@ class SubscriptionRepository(
         )
 
         try {
-        val (items, error) = when (summary.type) {
+        val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+        suspend fun insertBatch(batch: List<MediaItemUi>) {
+            if (batch.isNotEmpty()) mediaDao.insertAllIgnore(batch.map { it.toEntity() })
+        }
+        val (emittedCount, error) = when (summary.type) {
             ProtocolType.XTREAM -> {
                 val xtream = XtreamClient(client)
-                when (targetType) {
-                    MediaType.MOVIE -> xtream.fetchVodStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                    MediaType.SERIES -> xtream.fetchSeries(subscriptionId, summary.serverUrl, summary.username, summary.password)
-                    else -> xtream.fetchLiveStreams(subscriptionId, summary.serverUrl, summary.username, summary.password)
+                val res = when (targetType) {
+                    MediaType.MOVIE -> xtream.fetchVodStreamsStreaming(subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch)
+                    MediaType.SERIES -> xtream.fetchSeriesStreaming(subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch)
+                    else -> xtream.fetchLiveStreamsStreaming(subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch)
                 }
+                res.itemCount to res.error
             }
             ProtocolType.STALKER -> {
-                StalkerClient(client).fetchLiveChannels(subscriptionId, summary.serverUrl, summary.macAddress)
+                val stalker = StalkerClient(client)
+                val res = when (targetType) {
+                    MediaType.MOVIE -> stalker.fetchVodStreaming(subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch)
+                    MediaType.SERIES -> stalker.fetchSeriesStreaming(subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch)
+                    else -> stalker.fetchLiveChannelsStreaming(subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch)
+                }
+                res.itemCount to res.error
             }
             ProtocolType.M3U, ProtocolType.M3U8 -> {
                 val parsedXtream = parseXtreamGetPhp(summary.serverUrl)
                 if (parsedXtream != null) {
                     val xtream = XtreamClient(playlistClient)
                     val apiRes = when (targetType) {
-                        MediaType.MOVIE -> xtream.fetchVodStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
-                        MediaType.SERIES -> xtream.fetchSeries(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
-                        else -> xtream.fetchLiveStreams(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!)
+                        MediaType.MOVIE -> xtream.fetchVodStreamsStreaming(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!, batchSize = 400, onBatch = ::insertBatch)
+                        MediaType.SERIES -> xtream.fetchSeriesStreaming(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!, batchSize = 400, onBatch = ::insertBatch)
+                        else -> xtream.fetchLiveStreamsStreaming(subscriptionId, parsedXtream.serverBaseUrl, parsedXtream.username!!, parsedXtream.password!!, batchSize = 400, onBatch = ::insertBatch)
                     }
-                    if (apiRes.first.isNotEmpty() || apiRes.second == null) apiRes
-                    else fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                    if (apiRes.itemCount > 0 || apiRes.error == null) apiRes.itemCount to apiRes.error
+                    else {
+                        val m3uRes = fetchM3uStreamingWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId, ::insertBatch)
+                        m3uRes.itemCount to m3uRes.error
+                    }
                 } else {
-                    fetchM3uWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId)
+                    val m3uRes = fetchM3uStreamingWithFallback(playlistClient, fallbackPlaylistClient, summary.serverUrl, subscriptionId, ::insertBatch)
+                    m3uRes.itemCount to m3uRes.error
                 }
             }
         }
 
-        if (error != null) {
+        if (error != null && emittedCount == 0) {
             dao.update(
                 entity.copy(
                     status = SubscriptionStatus.ERROR.name,
@@ -665,9 +733,6 @@ class SubscriptionRepository(
             )
             return@withContext 0 to error
         }
-
-        val mediaDao = dbManager.databaseFor(subscriptionId).mediaItemDao()
-        mediaDao.insertAllIgnore(items.map { it.toEntity() })
 
         val liveCount = mediaDao.countByType(MediaType.LIVE.name)
         val movieCount = mediaDao.countByType(MediaType.MOVIE.name)
@@ -684,7 +749,7 @@ class SubscriptionRepository(
                 seriesCount = seriesCount
             )
         )
-        items.size to null
+        emittedCount to error
         } finally {
             listOf(client, playlistClient, fallbackPlaylistClient).forEach { closeTransientClient(it) }
         }
@@ -889,42 +954,50 @@ class SubscriptionRepository(
         }
     }
 
-    private suspend fun fetchM3uWithFallback(
+    private data class M3uStreamResult(
+        val itemCount: Int,
+        val completedAllItems: Boolean,
+        val error: IptvError? = null
+    )
+
+    private suspend fun fetchM3uStreamingWithFallback(
         playlistClient: okhttp3.OkHttpClient,
         fallbackPlaylistClient: okhttp3.OkHttpClient,
         rawUrl: String,
-        subId: Long
-    ): Pair<List<MediaItemUi>, IptvError?> {
-        val first = fetchM3uFull(playlistClient, rawUrl, subId)
-        if (first.first.isNotEmpty() || first.second == null) return first
-        val err = first.second ?: return first
+        subId: Long,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): M3uStreamResult {
+        val first = fetchM3uStreaming(playlistClient, rawUrl, subId, onBatch)
+        if (first.itemCount > 0 || first.error == null) return first
+        val err = first.error
         return if (IptvErrorMapper.shouldTryPlayerFallback(err)) {
             kotlinx.coroutines.delay(IptvErrorMapper.retryDelayMs(err, 0))
-            fetchM3uFull(fallbackPlaylistClient, rawUrl, subId)
+            fetchM3uStreaming(fallbackPlaylistClient, rawUrl, subId, onBatch)
         } else {
             first
         }
     }
 
-    private fun fetchM3uFull(
+    private suspend fun fetchM3uStreaming(
         client: okhttp3.OkHttpClient,
         rawUrl: String,
-        subId: Long
-    ): Pair<List<MediaItemUi>, IptvError?> {
+        subId: Long,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): M3uStreamResult {
         val url = NisouHttpClient.validateUrl(rawUrl).getOrElse {
-            return emptyList<MediaItemUi>() to IptvError.InvalidUrl(it.message ?: "Invalid playlist URL")
+            return M3uStreamResult(0, false, IptvError.InvalidUrl(it.message ?: "Invalid playlist URL"))
         }
         if (url.startsWith("file://", ignoreCase = true)) {
             return try {
                 val file = File(URI(url))
-                if (!file.exists()) return emptyList<MediaItemUi>() to IptvError.NotFound("Local playlist file missing.")
-                val items = InputStreamReader(FileInputStream(file), Charsets.UTF_8).use { reader ->
-                    M3uParser.parse(reader, subscriptionId = subId, maxItems = 15000)
+                if (!file.exists()) return M3uStreamResult(0, false, IptvError.NotFound("Local playlist file missing."))
+                val count = InputStreamReader(FileInputStream(file), Charsets.UTF_8).use { reader ->
+                    M3uParser.parseStreaming(reader, subscriptionId = subId, batchSize = 400, onBatch = onBatch)
                 }
-                if (items.isEmpty()) emptyList<MediaItemUi>() to IptvError.EmptyResponse()
-                else items to null
+                if (count == 0) M3uStreamResult(0, true, IptvError.EmptyResponse())
+                else M3uStreamResult(count, true, null)
             } catch (t: Throwable) {
-                emptyList<MediaItemUi>() to IptvError.Unknown("Failed reading local playlist: ${t.message}")
+                M3uStreamResult(0, false, IptvError.Unknown("Failed reading local playlist: ${t.message}"))
             }
         }
 
@@ -940,31 +1013,34 @@ class SubscriptionRepository(
                     val snippet = NisouHttpClient.extractErrorSnippet(resp)
                     val retryAfter = NisouHttpClient.parseRetryAfterSeconds(resp)
                     com.example.core.security.RedactedLogger.logHttpEvent("M3U_FULL", url, resp.code, snippet)
-                    return emptyList<MediaItemUi>() to IptvErrorMapper.fromHttpCode(
-                        code = resp.code,
-                        serverSnippet = snippet,
-                        retryAfterSec = retryAfter
+                    return M3uStreamResult(
+                        0,
+                        false,
+                        IptvErrorMapper.fromHttpCode(
+                            code = resp.code,
+                            serverSnippet = snippet,
+                            retryAfterSec = retryAfter
+                        )
                     )
                 }
                 com.example.core.security.RedactedLogger.logHttpEvent("M3U_FULL", url, resp.code)
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
                 val stream = resp.body?.byteStream()
-                    ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
-                val items = InputStreamReader(stream, Charsets.UTF_8).use { reader ->
-                    M3uParser.parse(reader, subscriptionId = subId, maxItems = 15000)
+                    ?: return M3uStreamResult(0, false, IptvError.EmptyResponse())
+                val count = InputStreamReader(stream, Charsets.UTF_8).use { reader ->
+                    M3uParser.parseStreaming(reader, subscriptionId = subId, batchSize = 400, onBatch = onBatch)
                 }
-                runCatching { call.cancel() }
-                if (items.isEmpty()) {
+                if (count == 0) {
                     val hint = if ("text/html" in contentType) {
                         "Server returned an HTML page instead of an M3U playlist."
                     } else null
-                    emptyList<MediaItemUi>() to IptvError.EmptyResponse(hint)
+                    M3uStreamResult(0, true, IptvError.EmptyResponse(hint))
                 } else {
-                    items to null
+                    M3uStreamResult(count, true, null)
                 }
             }
         } catch (t: Throwable) {
-            emptyList<MediaItemUi>() to IptvErrorMapper.fromThrowable(t)
+            M3uStreamResult(0, false, IptvErrorMapper.fromThrowable(t))
         }
     }
 
@@ -996,7 +1072,8 @@ data class CatalogSyncResult(
     val liveCount: Int,
     val movieCount: Int,
     val seriesCount: Int,
-    val error: IptvError? = null
+    val error: IptvError? = null,
+    val completedAllPages: Boolean = true
 )
 
 fun MediaItemEntity.toUi(subscriptionId: Long): MediaItemUi = MediaItemUi(

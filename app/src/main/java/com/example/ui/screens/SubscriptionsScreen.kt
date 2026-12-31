@@ -34,7 +34,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Router
@@ -82,9 +82,10 @@ import com.example.core.model.SubscriptionStatus
 import com.example.core.model.SubscriptionSummary
 import com.example.core.model.VerificationStepResult
 import com.example.core.network.NisouHttpClient
+import com.example.core.model.BuiltInSubscription
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.QrExportDialog
-import com.example.ui.components.QrImportDialog
+import com.example.ui.components.QrPairingDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.EmeraldAbyss
@@ -146,18 +147,14 @@ fun SubscriptionsScreen(
     var exportQrSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var showImportQr by remember { mutableStateOf(false) }
 
-    // The built-in source is silent and managed internally: never show credential cards,
-    // diagnostics, edit, delete or QR export actions for it.
-    val userSubscriptions = subscriptions.filterNot { com.example.core.model.BuiltInSubscription.isBuiltIn(it) }
-    val hasBuiltIn = subscriptions.any { com.example.core.model.BuiltInSubscription.isBuiltIn(it) }
-
-    val protocolTiles = remember {
+    val qrTileSubtitle = stringResource(R.string.qr_pair_tile_subtitle)
+    val protocolTiles = remember(qrTileSubtitle) {
         listOf(
             ProtocolCardSpec("Xtream Codes", "Server + User + Pass", Icons.Rounded.Dns, GoldPrimary, ProtocolType.XTREAM),
-            ProtocolCardSpec("M3U", "URL or Local File", Icons.Rounded.PlaylistPlay, EmeraldGlow, ProtocolType.M3U),
+            ProtocolCardSpec("M3U", "URL or Local File", Icons.AutoMirrored.Rounded.PlaylistPlay, EmeraldGlow, ProtocolType.M3U),
             ProtocolCardSpec("M3U8", "HLS URL or File", Icons.Rounded.Stream, RoyalHighlight, ProtocolType.M3U8),
             ProtocolCardSpec("Stalker / MAG", "Portal + MAC Auth", Icons.Rounded.Router, SilverBright, ProtocolType.STALKER),
-            ProtocolCardSpec("QR Transfer", "Camera / Image / Paste", Icons.Rounded.QrCodeScanner, GoldBright, null, isQr = true)
+            ProtocolCardSpec("QR Transfer", qrTileSubtitle, Icons.Rounded.QrCodeScanner, GoldBright, null, isQr = true)
         )
     }
 
@@ -246,7 +243,7 @@ fun SubscriptionsScreen(
         }
 
         // Live 4-Step Verification Diagnostic Timeline (DNS -> Auth -> Live -> Full Catalog)
-        if (!hasBuiltIn && userSubscriptions.isNotEmpty() && (isVerifying || lastVerification != null)) {
+        if (subscriptions.isNotEmpty() && (isVerifying || lastVerification != null)) {
             item {
                 val res = lastVerification
                 Surface(
@@ -325,11 +322,11 @@ fun SubscriptionsScreen(
             }
         }
 
-        if (userSubscriptions.isEmpty()) {
+        if (subscriptions.isEmpty()) {
             item {
                 EmptyStatePanel(
-                    title = stringResource(if (hasBuiltIn) R.string.subs_builtin_title else R.string.empty_no_subscription_title),
-                    description = stringResource(if (hasBuiltIn) R.string.subs_builtin_desc else R.string.empty_no_subscription_desc),
+                    title = stringResource(R.string.empty_no_subscription_title),
+                    description = stringResource(R.string.empty_no_subscription_desc),
                     actionLabel = stringResource(R.string.action_add_subscription),
                     onAction = {
                         editingSub = null
@@ -340,9 +337,11 @@ fun SubscriptionsScreen(
                 )
             }
         } else {
-            items(userSubscriptions, key = { it.id }) { sub ->
+            items(subscriptions, key = { it.id }) { sub ->
+                val isBuiltIn = BuiltInSubscription.isBuiltIn(sub)
                 SubscriptionCommandCard(
                     sub = sub,
+                    isBuiltIn = isBuiltIn,
                     dnsDiagnostics = dnsDiagnosticsBySub[sub.id],
                     isTestingDns = testingDnsSubId == sub.id,
                     onActivate = { onActivate(sub.id) },
@@ -364,7 +363,7 @@ fun SubscriptionsScreen(
         SubscriptionEditorDialog(
             existing = editingSub,
             initialProtocol = presetProtocol,
-            hasExistingSubscriptions = userSubscriptions.isNotEmpty(),
+            hasExistingSubscriptions = subscriptions.isNotEmpty(),
             onDismiss = { showAddDialog = false },
             onSubmit = { name, type, url, user, pass, mac, makeActive ->
                 showAddDialog = false
@@ -374,7 +373,7 @@ fun SubscriptionsScreen(
     }
 
     if (showImportQr) {
-        QrImportDialog(
+        QrPairingDialog(
             onImported = { payload ->
                 showImportQr = false
                 onSaveAndVerify(
@@ -387,6 +386,11 @@ fun SubscriptionsScreen(
                     payload.macAddress,
                     subscriptions.isEmpty()
                 )
+            },
+            onOpenManualEntry = {
+                editingSub = null
+                presetProtocol = ProtocolType.XTREAM
+                showAddDialog = true
             },
             onDismiss = { showImportQr = false }
         )
@@ -547,6 +551,7 @@ private fun DnsDiagnosticBox(
 @Composable
 private fun SubscriptionCommandCard(
     sub: SubscriptionSummary,
+    isBuiltIn: Boolean = false,
     dnsDiagnostics: Pair<DnsDiagnosticResult, DnsDiagnosticResult?>?,
     isTestingDns: Boolean,
     onActivate: () -> Unit,
@@ -588,7 +593,7 @@ private fun SubscriptionCommandCard(
     }
     val protoIcon = when (sub.type) {
         ProtocolType.XTREAM -> Icons.Rounded.Dns
-        ProtocolType.M3U -> Icons.Rounded.PlaylistPlay
+        ProtocolType.M3U -> Icons.AutoMirrored.Rounded.PlaylistPlay
         ProtocolType.M3U8 -> Icons.Rounded.Stream
         ProtocolType.STALKER -> Icons.Rounded.Router
     }
@@ -639,13 +644,24 @@ private fun SubscriptionCommandCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = sub.name,
+                            text = if (isBuiltIn) BuiltInSubscription.subscriptionCardTitle(sub) else sub.name,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = SilverBright,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isBuiltIn) {
+                            Text(
+                                text = stringResource(R.string.qr_pair_builtin_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldBright,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(EmeraldDeep.copy(alpha = 0.8f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                         // NEVER show "Active" / "Actif" when connection status is ERROR / DNS_ERROR!
                         if (sub.isActive && sub.status == SubscriptionStatus.CONNECTED) {
                             Text(
@@ -671,7 +687,7 @@ private fun SubscriptionCommandCard(
                         }
                     }
                     Text(
-                        text = "${sub.type.label} · ${sub.redactedHost}",
+                        text = if (isBuiltIn) "${sub.type.label} · ••••••••" else "${sub.type.label} · ${sub.redactedHost}",
                         style = MaterialTheme.typography.bodySmall,
                         color = EmeraldBright,
                         maxLines = 1,
@@ -817,11 +833,13 @@ private fun SubscriptionCommandCard(
                     Spacer(Modifier.width(8.dp))
                 }
                 Row {
-                    IconButton(onClick = onExportQr) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.action_export_qr), tint = SilverBright)
-                    }
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.action_edit), tint = SilverBright)
+                    if (!isBuiltIn) {
+                        IconButton(onClick = onExportQr) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.action_export_qr), tint = SilverBright)
+                        }
+                        IconButton(onClick = onEdit) {
+                            Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.action_edit), tint = SilverBright)
+                        }
                     }
                     IconButton(onClick = onDelete) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = stringResource(R.string.action_delete), tint = StatusError)

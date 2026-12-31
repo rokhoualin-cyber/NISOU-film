@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class UpdateCoordinator(
     private val context: Context,
     private val manifestUrl: String = UpdateEndpoints.OFFICIAL_MANIFEST_URL,
+    private val githubLatestReleaseUrl: String = UpdateEndpoints.OFFICIAL_GITHUB_LATEST_RELEASE_API_URL,
     private val remoteConfigManager: RemoteConfigManager = RemoteConfigManager(context),
     private val downloader: ApkUpdateDownloader = ApkUpdateDownloader(context),
     val logStore: UpdateLogStore = UpdateLogStore(context),
@@ -99,7 +100,12 @@ class UpdateCoordinator(
                     val stale = System.currentTimeMillis() - lastCheck > NETWORK_RECHECK_COOLDOWN_MS
                     if (shouldResume || stale) {
                         scope.launch {
-                            checkAndDownloadIfAvailable(manual = false, reason = "network_restored")
+                            checkAndDownloadIfAvailable(
+                                manual = false,
+                                reason = "network_restored",
+                                autoStartDownload = currentStage == UpdateStage.DOWNLOADING ||
+                                    currentStage == UpdateStage.PAUSED
+                            )
                             syncRemoteConfig(manual = false)
                         }
                     }
@@ -112,47 +118,113 @@ class UpdateCoordinator(
         _state.update { it.copy(showBanner = false) }
     }
 
+    fun dismissUpdateDialog() {
+        _state.update { cur ->
+            val keepBanner = cur.stage == UpdateStage.DOWNLOADING ||
+                cur.stage == UpdateStage.VERIFYING ||
+                cur.stage == UpdateStage.READY_TO_INSTALL ||
+                cur.stage == UpdateStage.PERMISSION_REQUIRED
+            cur.copy(showUpdateDialog = false, showBanner = keepBanner)
+        }
+    }
+
+    private fun readBoundedBody(url: String, acceptHeader: String = "*/*"): Result<String> {
+        var lastError: Throwable? = null
+        for (attempt in 1..MAX_METADATA_ATTEMPTS) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", acceptHeader)
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 404) {
+                        return Result.failure(NoSuchElementException("HTTP 404"))
+                    }
+                    if (resp.code >= 500 && attempt < MAX_METADATA_ATTEMPTS) {
+                        lastError = IllegalStateException("Update server returned HTTP ${resp.code}.")
+                        Thread.sleep(METADATA_RETRY_DELAY_MS)
+                        return@use
+                    }
+                    if (!resp.isSuccessful) {
+                        return Result.failure(IllegalStateException("Update server returned HTTP ${resp.code}."))
+                    }
+                    val body = resp.body ?: return Result.failure(IllegalStateException("Empty update response."))
+                    if (body.contentLength() > UpdateEndpoints.MAX_MANIFEST_BYTES) {
+                        return Result.failure(SecurityException("Update metadata exceeded safe size limit."))
+                    }
+                    val bytes = body.byteStream().use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(4096)
+                        var total = 0L
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            total += r
+                            if (total > UpdateEndpoints.MAX_MANIFEST_BYTES) {
+                                error("Update metadata stream exceeded safe size limit.")
+                            }
+                            out.write(buf, 0, r)
+                        }
+                        out.toByteArray()
+                    }
+                    return Result.success(bytes.toString(Charsets.UTF_8))
+                }
+            } catch (t: Throwable) {
+                lastError = t
+                if (t is SecurityException || attempt >= MAX_METADATA_ATTEMPTS) break
+                runCatching { Thread.sleep(METADATA_RETRY_DELAY_MS) }
+            }
+        }
+        return Result.failure(lastError ?: IllegalStateException("Unable to reach update server."))
+    }
+
     suspend fun fetchManifest(): Result<UpdateManifest> = withContext(Dispatchers.IO) {
         if (!UpdateEndpoints.isTrustedUrl(manifestUrl, allowLoopbackForTests)) {
             return@withContext Result.failure(SecurityException("Untrusted update manifest URL rejected."))
         }
-        runCatching {
-            val req = Request.Builder().url(manifestUrl).get().build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.code == 404) {
-                    error("No update manifest published yet (HTTP 404).")
-                }
-                if (!resp.isSuccessful) {
-                    error("Update server returned HTTP ${resp.code}.")
-                }
-                val body = resp.body ?: error("Empty update manifest response.")
-                if (body.contentLength() > UpdateEndpoints.MAX_MANIFEST_BYTES) {
-                    error("Update manifest exceeded safe size limit.")
-                }
-                val bytes = body.byteStream().use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(4096)
-                    var total = 0L
-                    while (true) {
-                        val r = input.read(buf)
-                        if (r <= 0) break
-                        total += r
-                        if (total > UpdateEndpoints.MAX_MANIFEST_BYTES) {
-                            error("Update manifest stream exceeded safe size limit.")
-                        }
-                        out.write(buf, 0, r)
-                    }
-                    out.toByteArray()
-                }
-                UpdateVerifier.parseManifestJson(bytes.toString(Charsets.UTF_8), allowLoopbackForTests).getOrThrow()
+        val manifestAttempt = readBoundedBody(manifestUrl)
+            .mapCatching { raw ->
+                UpdateVerifier.parseManifestJson(raw, allowLoopbackForTests).getOrThrow()
             }
+        val parsedManifest = manifestAttempt.getOrNull()
+        if (parsedManifest != null &&
+            UpdateVerifier.isNewerVersionCode(installedVersionCode.toLong(), parsedManifest.versionCode.toLong()) &&
+            parsedManifest.apkUrl.isNotBlank()
+        ) {
+            return@withContext Result.success(parsedManifest)
         }
+
+        // Fall back to GitHub Releases API `/releases/latest` when manifest is missing, empty, or behind latest tag.
+        if (githubLatestReleaseUrl.isNotBlank() &&
+            UpdateEndpoints.isTrustedRepoReleaseUrl(githubLatestReleaseUrl, allowLoopbackForTests)
+        ) {
+            val ghAttempt = readBoundedBody(githubLatestReleaseUrl, acceptHeader = "application/vnd.github+json")
+                .mapCatching { raw ->
+                    UpdateVerifier.parseGithubLatestReleaseJson(raw, allowLoopbackForTests).getOrThrow()
+                }
+            val ghManifest = ghAttempt.getOrNull()
+            if (ghManifest != null) {
+                return@withContext Result.success(ghManifest)
+            }
+            if (parsedManifest != null) {
+                return@withContext Result.success(parsedManifest)
+            }
+            return@withContext Result.failure(
+                manifestAttempt.exceptionOrNull()
+                    ?: ghAttempt.exceptionOrNull()
+                    ?: IllegalStateException("No published release found.")
+            )
+        }
+
+        if (parsedManifest != null) Result.success(parsedManifest)
+        else Result.failure(manifestAttempt.exceptionOrNull() ?: IllegalStateException("Unable to check for updates."))
     }
 
     suspend fun checkAndDownloadIfAvailable(
         manual: Boolean,
         reason: String = "startup",
-        autoStartDownload: Boolean = true,
+        autoStartDownload: Boolean = false,
         customVerifier: ((File, UpdateManifest) -> UpdateVerificationResult)? = null
     ) {
         if (!checkMutex.tryLock()) return
@@ -164,20 +236,24 @@ class UpdateCoordinator(
                     stage = UpdateStage.CHECKING,
                     isManualCheck = manual,
                     errorDetail = null,
-                    message = if (manual) "Checking official release source…" else it.message
+                    message = if (manual) "Checking official GitHub Releases…" else it.message
                 )
             }
             val manifestResult = fetchManifest()
             logStore.saveLastCheckTime(now)
 
             val manifest = manifestResult.getOrElse { err ->
-                val safeMsg = RedactedLogger.redactText(err.message ?: "Unable to check for updates.")
+                val rawErr = err.message ?: "Unable to check for updates."
+                val safeMsg = when {
+                    rawErr.contains("404") -> "No update release published yet."
+                    else -> RedactedLogger.redactText(rawErr)
+                }
                 recordLog(
-                    if (safeMsg.contains("404")) UpdateLogLevel.INFO else UpdateLogLevel.WARN,
+                    if (safeMsg.contains("published yet")) UpdateLogLevel.INFO else UpdateLogLevel.WARN,
                     "CHECK",
                     "($reason) $safeMsg"
                 )
-                // Silent when automatic check hits network/404; only show banner if a previous update failed
+                // Silent when automatic check hits network/404; never freeze or nag the user.
                 _state.update {
                     it.copy(
                         checking = false,
@@ -185,6 +261,7 @@ class UpdateCoordinator(
                         lastCheckEpochMs = now,
                         errorDetail = if (manual) safeMsg else null,
                         message = if (manual) safeMsg else "",
+                        showUpdateDialog = false,
                         showBanner = false
                     )
                 }
@@ -211,7 +288,8 @@ class UpdateCoordinator(
                         lastCheckEpochMs = now,
                         errorDetail = null,
                         signatureVerified = true,
-                        // NEVER show an annoying popup when already up to date!
+                        // NEVER show an annoying popup or banner when already up to date!
+                        showUpdateDialog = false,
                         showBanner = false,
                         message = if (manual) "You are on the latest version (v$installedVersionName)." else ""
                     )
@@ -225,6 +303,7 @@ class UpdateCoordinator(
                 "Update available: v${manifest.versionName} (code ${manifest.versionCode}, ${manifest.sizeBytes} bytes)."
             )
             downloader.cleanupOldApks(keepVersionCode = manifest.versionCode)
+            val showDialog = manual || reason == "startup"
             _state.update {
                 it.copy(
                     checking = false,
@@ -236,7 +315,8 @@ class UpdateCoordinator(
                     totalBytes = manifest.sizeBytes,
                     lastCheckEpochMs = now,
                     errorDetail = null,
-                    showBanner = true,
+                    showUpdateDialog = showDialog,
+                    showBanner = !showDialog,
                     message = "New version v${manifest.versionName} available."
                 )
             }
@@ -249,12 +329,29 @@ class UpdateCoordinator(
         }
     }
 
+    suspend fun startPendingUpdateDownload(
+        customVerifier: ((File, UpdateManifest) -> UpdateVerificationResult)? = null
+    ) {
+        val pending = _state.value.pendingManifest ?: return
+        if (!checkMutex.tryLock()) return
+        try {
+            downloadAndVerifyInternal(pending, customVerifier)
+        } finally {
+            checkMutex.unlock()
+        }
+    }
+
     suspend fun retryPendingDownload(
         customVerifier: ((File, UpdateManifest) -> UpdateVerificationResult)? = null
     ) {
         val pending = _state.value.pendingManifest
         if (pending == null) {
-            checkAndDownloadIfAvailable(manual = true, reason = "manual_retry", customVerifier = customVerifier)
+            checkAndDownloadIfAvailable(
+                manual = true,
+                reason = "manual_retry",
+                autoStartDownload = false,
+                customVerifier = customVerifier
+            )
             return
         }
         if (!checkMutex.tryLock()) return
@@ -274,7 +371,7 @@ class UpdateCoordinator(
                 stage = UpdateStage.DOWNLOADING,
                 totalBytes = manifest.sizeBytes,
                 errorDetail = null,
-                showBanner = true,
+                showBanner = !it.showUpdateDialog,
                 message = "Downloading v${manifest.versionName}…"
             )
         }
@@ -287,7 +384,7 @@ class UpdateCoordinator(
                     totalBytes = if (progress.totalBytes > 0L) progress.totalBytes else manifest.sizeBytes,
                     progressPercent = progress.percent,
                     isResumedDownload = progress.resumed,
-                    showBanner = true
+                    showBanner = !it.showUpdateDialog
                 )
             }
         }
@@ -306,7 +403,7 @@ class UpdateCoordinator(
                         downloadedBytes = outcome.partialBytes,
                         errorDetail = safeErr,
                         message = safeErr,
-                        showBanner = true
+                        showBanner = !it.showUpdateDialog
                     )
                 }
             }
@@ -338,7 +435,7 @@ class UpdateCoordinator(
                                 progressPercent = 0,
                                 errorDetail = safeReason,
                                 message = safeReason,
-                                showBanner = true
+                                showBanner = !it.showUpdateDialog
                             )
                         }
                     }
@@ -355,7 +452,7 @@ class UpdateCoordinator(
                                 signatureVerified = true,
                                 readyApkPath = outcome.apkFile.absolutePath,
                                 errorDetail = null,
-                                showBanner = true,
+                                showBanner = !it.showUpdateDialog,
                                 message = if (canInstall) {
                                     "Update v${verification.versionName} verified and ready to install."
                                 } else {
@@ -388,7 +485,7 @@ class UpdateCoordinator(
 
         if (!ApkInstaller.canRequestInstall(context)) {
             recordLog(UpdateLogLevel.WARN, "INSTALL", "Install permission required — opening system settings.")
-            _state.update { it.copy(stage = UpdateStage.PERMISSION_REQUIRED, showBanner = true) }
+            _state.update { it.copy(stage = UpdateStage.PERMISSION_REQUIRED, showBanner = !it.showUpdateDialog) }
             return ApkInstaller.launchUnknownSourcesSettings(context)
         }
 
@@ -399,7 +496,7 @@ class UpdateCoordinator(
             val safeErr = RedactedLogger.redactText(result.exceptionOrNull()?.message ?: "Could not launch installer.")
             recordLog(UpdateLogLevel.ERROR, "INSTALL", safeErr)
             _state.update {
-                it.copy(stage = UpdateStage.FAILED, errorDetail = safeErr, message = safeErr, showBanner = true)
+                it.copy(stage = UpdateStage.FAILED, errorDetail = safeErr, message = safeErr, showBanner = !it.showUpdateDialog)
             }
         }
         return result
@@ -445,5 +542,7 @@ class UpdateCoordinator(
 
     companion object {
         private const val NETWORK_RECHECK_COOLDOWN_MS = 30L * 60L * 1000L // 30 minutes
+        private const val MAX_METADATA_ATTEMPTS = 2
+        private const val METADATA_RETRY_DELAY_MS = 600L
     }
 }

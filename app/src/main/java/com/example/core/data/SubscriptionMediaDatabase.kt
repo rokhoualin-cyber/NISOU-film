@@ -57,10 +57,25 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaItemEntity?
 
+    @Query("SELECT rowid FROM media_items WHERE id = :id LIMIT 1")
+    suspend fun getRowIdById(id: String): Long?
+
     /**
-     * Ordered catalog slice for channel zapping / next-episode navigation.
-     * `rowid` preserves the provider playlist order because inserts use IGNORE (no row replacement).
+     * Sliding-window slice centered on [anchorRowId] for unlimited channel zapping across
+     * catalogs of any size (100k+ items) without capping at 8000 or bloating RAM.
      */
+    @Query("SELECT * FROM media_items WHERE mediaType = :mediaType AND rowid <= :anchorRowId ORDER BY rowid DESC LIMIT :halfWindow")
+    suspend fun queueBeforeAnchor(mediaType: String, anchorRowId: Long, halfWindow: Int): List<MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE mediaType = :mediaType AND rowid > :anchorRowId ORDER BY rowid ASC LIMIT :halfWindow")
+    suspend fun queueAfterAnchor(mediaType: String, anchorRowId: Long, halfWindow: Int): List<MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE sectionTag = :section AND mediaType = :mediaType AND rowid <= :anchorRowId ORDER BY rowid DESC LIMIT :halfWindow")
+    suspend fun queueSectionBeforeAnchor(section: String, mediaType: String, anchorRowId: Long, halfWindow: Int): List<MediaItemEntity>
+
+    @Query("SELECT * FROM media_items WHERE sectionTag = :section AND mediaType = :mediaType AND rowid > :anchorRowId ORDER BY rowid ASC LIMIT :halfWindow")
+    suspend fun queueSectionAfterAnchor(section: String, mediaType: String, anchorRowId: Long, halfWindow: Int): List<MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE mediaType = :mediaType ORDER BY rowid ASC LIMIT :limit")
     suspend fun queueByMediaType(mediaType: String, limit: Int): List<MediaItemEntity>
 
@@ -122,7 +137,23 @@ interface MediaItemDao {
           AND (:sectionFilter = '' OR sectionTag = :sectionFilter)
           AND (:yearFilter = 0 OR year = :yearFilter)
         ORDER BY isFavorite DESC, lastWatchedMs DESC, title ASC
-        LIMIT 120
+        """
+    )
+    fun pagingSearch(
+        query: String,
+        langFilter: String,
+        sectionFilter: String,
+        yearFilter: Int
+    ): PagingSource<Int, MediaItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE (:query = '' OR title LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%')
+          AND (:langFilter = '' OR languageTag = :langFilter)
+          AND (:sectionFilter = '' OR sectionTag = :sectionFilter)
+          AND (:yearFilter = 0 OR year = :yearFilter)
+        ORDER BY isFavorite DESC, lastWatchedMs DESC, title ASC
         """
     )
     fun search(

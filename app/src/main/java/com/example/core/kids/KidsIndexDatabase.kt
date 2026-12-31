@@ -43,6 +43,7 @@ data class KidsChannelEntity(
     val sourceCount: Int = 0,
     val isFavorite: Boolean = false,
     val hasPlayableSource: Boolean = false,
+    val ageGroup: String = "ALL_AGES",
     val epgCurrent: String? = null,
     val epgNext: String? = null,
     val updatedAtMs: Long = 0L
@@ -170,7 +171,7 @@ interface KidsIndexDao {
 
 @Database(
     entities = [KidsChannelEntity::class, KidsSourceEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KidsIndexDatabase : RoomDatabase() {
@@ -180,12 +181,14 @@ abstract class KidsIndexDatabase : RoomDatabase() {
         const val DB_NAME = "nisou4k_kids_index.db"
 
         /**
-         * Safe non-destructive migration scaffold kept ready for future schema additions
-         * so NISOU KIDS never wipes user favorites or indexed sources.
+         * Non-destructive migration adding the `ageGroup` classification column while
+         * preserving all user favorites and indexed sources intact.
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Intentionally empty until schema version 2 adds new columns/tables.
+                db.execSQL(
+                    "ALTER TABLE kids_channels ADD COLUMN ageGroup TEXT NOT NULL DEFAULT 'ALL_AGES'"
+                )
             }
         }
     }

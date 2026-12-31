@@ -2,7 +2,7 @@
     <string name="app_name">NISOU4K</string>
     <string name="tagline">Smart 4K / 8K Entertainment</string>
 
-    <!-- Sections (All 20) -->
+    <!-- Sections (All 21) -->
     <string name="sec_home">Home</string>
     <string name="sec_live_tv">Live TV</string>
     <string name="sec_movies">Movies</string>
@@ -187,9 +187,22 @@
     <string name="update_banner_failed">Update failed — current version kept safe</string>
     <string name="update_action_install">Install Update</string>
     <string name="update_action_allow_install">Allow Install</string>
+    <string name="update_action_now">Update Now</string>
+    <string name="update_action_later">Later</string>
+    <string name="update_dialog_title">New Update Available</string>
+    <string name="update_dialog_source_note">Official GitHub Releases • rokhoualin-cyber/NISOU-film</string>
+    <string name="update_dialog_current_version">Current Version</string>
+    <string name="update_dialog_new_version">New Version</string>
+    <string name="update_dialog_changelog_title">What\'s New &amp; Fixes</string>
+    <string name="update_dialog_safe_keep_note">Your current version and saved subscriptions remain completely safe.</string>
+    <string name="update_dialog_verifying_short">Verifying…</string>
     <string name="update_sync_config">Sync Config</string>
     <string name="update_logs_title">Update Log</string>
     <string name="update_logs_empty">No update events logged yet.</string>
+    <string name="kids_age_preschool">Ages 2–5</string>
+    <string name="kids_age_kids">Ages 6–9</string>
+    <string name="kids_age_youth">Ages 10+</string>
+    <string name="kids_age_all">All Ages</string>
     <string name="subs_builtin_title">Built-in catalog active</string>
     <string name="subs_builtin_desc">Live channels, movies and series load automatically at launch. Add a subscription only if you want an extra private source.</string>
 
@@ -262,4 +275,43 @@
     <string name="vault_sync_success">Synced %1$d vault subscription(s).</string>
     <string name="vault_delete_confirm">Remove this subscription from your private vault server and its local managed copy?</string>
     <string name="vault_verify_and_connect">Verify &amp; Connect</string>
+
+    <!-- Phone -> TV Secure QR Pairing -->
+    <string name="qr_pair_tile_subtitle">Phone → TV Pairing</string>
+    <string name="qr_pair_tv_title">Receive from Phone</string>
+    <string name="qr_pair_phone_title">Send to TV</string>
+    <string name="qr_pair_mode_tv">TV Receive</string>
+    <string name="qr_pair_mode_phone">Phone Send</string>
+    <string name="qr_pair_tv_hint">Scan this pairing code from NISOU4K on your phone (same Wi‑Fi). No subscription credentials are stored in this QR code.</string>
+    <string name="qr_pair_tv_pin_label">PIN: %1$s</string>
+    <string name="qr_pair_tv_endpoint">LAN: %1$s:%2$d</string>
+    <string name="qr_pair_tv_expires">Expires in %1$s</string>
+    <string name="qr_pair_tv_waiting">Waiting for phone…</string>
+    <string name="qr_pair_tv_received">Received \"%1$s\" — syncing automatically…</string>
+    <string name="qr_pair_tv_no_lan">No private Wi‑Fi/LAN IPv4 address detected. Connect the TV to the same network as your phone.</string>
+    <string name="qr_pair_tv_expired">Code expired. Tap Regenerate for a new pairing QR.</string>
+    <string name="qr_pair_tv_regenerate">Regenerate</string>
+    <string name="qr_pair_tv_revoke">Revoke</string>
+    <string name="qr_pair_tv_revoked">Pairing code revoked.</string>
+    <string name="qr_pair_phone_step1">1. Subscription Source (Scan QR, Image, or Paste)</string>
+    <string name="qr_pair_phone_step2">2. Pair with TV (Scan TV QR or Enter Manually)</string>
+    <string name="qr_pair_phone_continue">Next: Select TV</string>
+    <string name="qr_pair_phone_manual_fallback">Enter manually</string>
+    <string name="qr_pair_phone_scan_tv">Scan TV Pairing QR</string>
+    <string name="qr_pair_phone_scan_tv_hint">Point your camera at the pairing QR shown on your Android TV.</string>
+    <string name="qr_pair_phone_tv_host">TV IP / Host:Port</string>
+    <string name="qr_pair_phone_tv_token">Pairing Token</string>
+    <string name="qr_pair_phone_tv_pin">6-digit PIN</string>
+    <string name="qr_pair_phone_save_local">Also save on this phone</string>
+    <string name="qr_pair_phone_send_button">Send to TV</string>
+    <string name="qr_pair_phone_sending">Sending securely over LAN…</string>
+    <string name="qr_pair_phone_sent_ok">Sent \"%1$s\" to TV successfully!</string>
+    <string name="qr_pair_phone_unsupported">Unsupported QR format. Please use a NISOU4K, Xtream, M3U/M3U8, or Stalker link, or enter manually.</string>
+    <string name="qr_pair_phone_invalid_tv_qr">That is not a valid NISOU4K TV pairing QR code.</string>
+    <string name="qr_pair_phone_err_expired">TV pairing code expired or was revoked. Regenerate it on the TV.</string>
+    <string name="qr_pair_phone_err_auth">Token or PIN rejected by TV.</string>
+    <string name="qr_pair_phone_err_lan">Target address must be on the same private local network.</string>
+    <string name="qr_pair_phone_err_too_large">Subscription payload exceeds 16 KB limit.</string>
+    <string name="qr_pair_phone_err_network">Could not reach TV (%1$s). Check Wi‑Fi and try again.</string>
+    <string name="qr_pair_builtin_badge">Built-in</string>
 </resources>

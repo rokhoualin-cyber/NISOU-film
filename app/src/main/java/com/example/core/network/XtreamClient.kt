@@ -189,7 +189,18 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         username: String,
         password: String
     ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
-        fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_live_streams", MediaType.LIVE, "LIVE")
+        val collected = mutableListOf<MediaItemUi>()
+        val res = fetchXtreamListStreaming(
+            subscriptionId = subscriptionId,
+            rawServerUrl = rawServerUrl,
+            rawUsername = username,
+            rawPassword = password,
+            action = "get_live_streams",
+            mediaType = MediaType.LIVE,
+            categoryPrefix = "LIVE",
+            batchSize = 400
+        ) { batch -> collected.addAll(batch) }
+        collected to res.error
     }
 
     suspend fun fetchVodStreams(
@@ -198,7 +209,18 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         username: String,
         password: String
     ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
-        fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_vod_streams", MediaType.MOVIE, "MOVIES")
+        val collected = mutableListOf<MediaItemUi>()
+        val res = fetchXtreamListStreaming(
+            subscriptionId = subscriptionId,
+            rawServerUrl = rawServerUrl,
+            rawUsername = username,
+            rawPassword = password,
+            action = "get_vod_streams",
+            mediaType = MediaType.MOVIE,
+            categoryPrefix = "MOVIES",
+            batchSize = 400
+        ) { batch -> collected.addAll(batch) }
+        collected to res.error
     }
 
     suspend fun fetchSeries(
@@ -207,20 +229,71 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         username: String,
         password: String
     ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
-        fetchXtreamList(subscriptionId, rawServerUrl, username, password, "get_series", MediaType.SERIES, "SERIES")
+        val collected = mutableListOf<MediaItemUi>()
+        val res = fetchXtreamListStreaming(
+            subscriptionId = subscriptionId,
+            rawServerUrl = rawServerUrl,
+            rawUsername = username,
+            rawPassword = password,
+            action = "get_series",
+            mediaType = MediaType.SERIES,
+            categoryPrefix = "SERIES",
+            batchSize = 400
+        ) { batch -> collected.addAll(batch) }
+        collected to res.error
     }
 
-    private suspend fun fetchXtreamList(
+    suspend fun fetchLiveStreamsStreaming(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        username: String,
+        password: String,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): XtreamStreamSyncResult = withContext(Dispatchers.IO) {
+        fetchXtreamListStreaming(subscriptionId, rawServerUrl, username, password, "get_live_streams", MediaType.LIVE, "LIVE", batchSize, onBatch)
+    }
+
+    suspend fun fetchVodStreamsStreaming(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        username: String,
+        password: String,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): XtreamStreamSyncResult = withContext(Dispatchers.IO) {
+        fetchXtreamListStreaming(subscriptionId, rawServerUrl, username, password, "get_vod_streams", MediaType.MOVIE, "MOVIES", batchSize, onBatch)
+    }
+
+    suspend fun fetchSeriesStreaming(
+        subscriptionId: Long,
+        rawServerUrl: String,
+        username: String,
+        password: String,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): XtreamStreamSyncResult = withContext(Dispatchers.IO) {
+        fetchXtreamListStreaming(subscriptionId, rawServerUrl, username, password, "get_series", MediaType.SERIES, "SERIES", batchSize, onBatch)
+    }
+
+    /**
+     * Streams the entire Xtream JSON array with NO fixed item cap and NO whole-payload memory buffering.
+     * Flushes parsed items in bounded batches directly into [onBatch] so Room inserts progressively
+     * with flat heap usage even for catalogs exceeding 100,000 items.
+     */
+    private suspend fun fetchXtreamListStreaming(
         subscriptionId: Long,
         rawServerUrl: String,
         rawUsername: String,
         rawPassword: String,
         action: String,
         mediaType: MediaType,
-        categoryPrefix: String
-    ): Pair<List<MediaItemUi>, IptvError?> {
+        categoryPrefix: String,
+        batchSize: Int,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): XtreamStreamSyncResult {
         val parsed = NisouHttpClient.parseXtreamInput(rawServerUrl).getOrElse {
-            return emptyList<MediaItemUi>() to IptvError.InvalidUrl(it.message ?: "Invalid URL")
+            return XtreamStreamSyncResult(0, false, IptvError.InvalidUrl(it.message ?: "Invalid URL"))
         }
         val base = parsed.serverBaseUrl
         val username = rawUsername.trim().ifBlank { parsed.username.orEmpty() }
@@ -230,67 +303,158 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             ?.addQueryParameter("password", password)
             ?.addQueryParameter("action", action)
             ?.build()?.toString()
-            ?: return emptyList<MediaItemUi>() to IptvError.InvalidUrl("Invalid Xtream endpoint")
+            ?: return XtreamStreamSyncResult(0, false, IptvError.InvalidUrl("Invalid Xtream endpoint"))
 
-        // Providers can return tens of thousands of rows (some panels send 40MB+ for series).
-        // Stop reading once we have enough complete objects for the import cap so the whole
-        // payload never has to be buffered/parsed in memory on a phone.
-        val syncCap = 8000
-        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
-            executeGet(url, maxJsonArrayItems = syncCap, maxBytes = 64 * 1024 * 1024)
-        }
-        if (err != null) return emptyList<MediaItemUi>() to err
-        if (body.isNullOrBlank()) return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
+        val effectiveBatchSize = batchSize.coerceIn(50, 1000)
+        var lastError: IptvError? = null
+        var emittedTotal = 0
 
-        val arr = runCatching { JSONArray(body) }.getOrNull()
-            ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse(
-                if (body.contains("<html", ignoreCase = true)) {
-                    "Server returned an HTML page instead of $categoryPrefix JSON."
-                } else null
-            )
-
-        val cap = minOf(arr.length(), syncCap)
-        val items = ArrayList<MediaItemUi>(cap)
-        for (i in 0 until cap) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val name = obj.optString("name").ifBlank { obj.optString("title") }.trim()
-            if (name.isEmpty()) continue
-            val streamId = obj.optString("stream_id").ifBlank { obj.optString("series_id") }
-            val ext = obj.optString("container_extension").ifBlank {
-                if (mediaType == MediaType.LIVE) "m3u8" else "mp4"
+        for (attempt in 0..1) {
+            if (attempt > 0) {
+                val err = lastError ?: break
+                if (!IptvErrorMapper.shouldRetry(err) || emittedTotal > 0) break
+                kotlinx.coroutines.delay(IptvErrorMapper.retryDelayMs(err, attempt - 1))
             }
-            val logo = obj.optString("stream_icon").ifBlank { obj.optString("cover") }
-            val catId = obj.optString("category_name").ifBlank { categoryPrefix }
-            val streamUrl = buildStreamUrl(
-                baseUrl = base,
-                mediaType = mediaType,
-                username = username,
-                password = password,
-                streamId = streamId,
-                containerExtension = ext
-            ) ?: return emptyList<MediaItemUi>() to IptvError.InvalidUrl("Could not build Xtream stream URL.")
-            val section = M3uParser.inferSectionTag(catId, name, mediaType)
-            val lang = M3uParser.inferLanguageTag(catId, name)
-            val year = obj.optString("year").toIntOrNull()
-                ?: obj.optString("releaseDate").take(4).toIntOrNull()
-
-            items.add(
-                MediaItemUi(
-                    id = M3uParser.stableId(subscriptionId, "${mediaType.name}_$streamId"),
-                    subscriptionId = subscriptionId,
-                    title = name,
-                    streamUrl = streamUrl,
-                    logoUrl = logo,
-                    category = catId,
-                    sectionTag = section,
-                    languageTag = lang,
-                    mediaType = mediaType,
-                    year = year,
-                    allowsDownload = mediaType == MediaType.MOVIE && (ext == "mp4" || ext == "mkv")
-                )
-            )
+            val request = Request.Builder()
+                .url(url)
+                .header("Connection", "close")
+                .get()
+                .build()
+            try {
+                val attemptResult = httpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val snippet = NisouHttpClient.extractErrorSnippet(resp)
+                        val retryAfter = NisouHttpClient.parseRetryAfterSeconds(resp)
+                        com.example.core.security.RedactedLogger.logHttpEvent("XTREAM", url, resp.code, snippet)
+                        return@use XtreamStreamSyncResult(
+                            itemCount = emittedTotal,
+                            completedAllItems = false,
+                            error = IptvErrorMapper.fromHttpCode(
+                                code = resp.code,
+                                serverSnippet = snippet,
+                                retryAfterSec = retryAfter
+                            )
+                        )
+                    }
+                    com.example.core.security.RedactedLogger.logHttpEvent("XTREAM", url, resp.code)
+                    val body = resp.body
+                        ?: return@use XtreamStreamSyncResult(emittedTotal, false, IptvError.EmptyResponse())
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    val batch = ArrayList<MediaItemUi>(effectiveBatchSize)
+                    var emittedThisAttempt = 0
+                    val streamStats = streamJsonArrayObjects(body.source()) { rawObj ->
+                        val obj = runCatching { JSONObject(rawObj) }.getOrNull() ?: return@streamJsonArrayObjects
+                        val item = parseXtreamItem(
+                            subscriptionId = subscriptionId,
+                            baseUrl = base,
+                            username = username,
+                            password = password,
+                            obj = obj,
+                            mediaType = mediaType,
+                            categoryPrefix = categoryPrefix
+                        ) ?: return@streamJsonArrayObjects
+                        batch.add(item)
+                        emittedThisAttempt++
+                        if (batch.size >= effectiveBatchSize) {
+                            onBatch(batch.toList())
+                            batch.clear()
+                        }
+                    }
+                    if (batch.isNotEmpty()) {
+                        onBatch(batch.toList())
+                        batch.clear()
+                    }
+                    emittedTotal += emittedThisAttempt
+                    when {
+                        !streamStats.validArray -> {
+                            val hint = if ("text/html" in contentType) {
+                                "Server returned an HTML page instead of $categoryPrefix JSON."
+                            } else null
+                            XtreamStreamSyncResult(
+                                itemCount = emittedTotal,
+                                completedAllItems = false,
+                                error = IptvError.EmptyResponse(hint)
+                            )
+                        }
+                        !streamStats.reachedClosingBracket -> XtreamStreamSyncResult(
+                            itemCount = emittedTotal,
+                            completedAllItems = false,
+                            error = IptvError.Unknown("Server closed $categoryPrefix stream before completing all items.")
+                        )
+                        else -> XtreamStreamSyncResult(
+                            itemCount = emittedTotal,
+                            completedAllItems = true,
+                            error = null
+                        )
+                    }
+                }
+                if (attemptResult.error == null || attemptResult.completedAllItems) {
+                    return attemptResult
+                }
+                lastError = attemptResult.error
+                if (emittedTotal > 0) return attemptResult
+            } catch (t: Throwable) {
+                lastError = IptvErrorMapper.fromThrowable(t)
+                if (emittedTotal > 0) {
+                    return XtreamStreamSyncResult(
+                        itemCount = emittedTotal,
+                        completedAllItems = false,
+                        error = lastError
+                    )
+                }
+            }
         }
-        return items to null
+        return XtreamStreamSyncResult(
+            itemCount = emittedTotal,
+            completedAllItems = false,
+            error = lastError ?: IptvError.EmptyResponse()
+        )
+    }
+
+    private fun parseXtreamItem(
+        subscriptionId: Long,
+        baseUrl: String,
+        username: String,
+        password: String,
+        obj: JSONObject,
+        mediaType: MediaType,
+        categoryPrefix: String
+    ): MediaItemUi? {
+        val name = obj.optString("name").ifBlank { obj.optString("title") }.trim()
+        if (name.isEmpty()) return null
+        val streamId = obj.optString("stream_id").ifBlank { obj.optString("series_id") }.trim()
+        if (streamId.isEmpty()) return null
+        val ext = obj.optString("container_extension").ifBlank {
+            if (mediaType == MediaType.LIVE) "m3u8" else "mp4"
+        }.trim()
+        val logo = obj.optString("stream_icon").ifBlank { obj.optString("cover") }
+        val catId = obj.optString("category_name").ifBlank { categoryPrefix }
+        val streamUrl = buildStreamUrl(
+            baseUrl = baseUrl,
+            mediaType = mediaType,
+            username = username,
+            password = password,
+            streamId = streamId,
+            containerExtension = ext
+        ) ?: return null
+        val section = M3uParser.inferSectionTag(catId, name, mediaType)
+        val lang = M3uParser.inferLanguageTag(catId, name)
+        val year = obj.optString("year").toIntOrNull()
+            ?: obj.optString("releaseDate").take(4).toIntOrNull()
+
+        return MediaItemUi(
+            id = M3uParser.stableId(subscriptionId, "${mediaType.name}_$streamId"),
+            subscriptionId = subscriptionId,
+            title = name,
+            streamUrl = streamUrl,
+            logoUrl = logo,
+            category = catId,
+            sectionTag = section,
+            languageTag = lang,
+            mediaType = mediaType,
+            year = year,
+            allowsDownload = mediaType == MediaType.MOVIE && (ext == "mp4" || ext == "mkv")
+        )
     }
 
     suspend fun fetchSeriesInfo(
@@ -432,17 +596,93 @@ class XtreamClient(private val httpClient: OkHttpClient) {
 
     companion object {
         /**
+         * Streams every top-level JSON object `{...}` from a JSON array in [source] with NO item
+         * cap and NO whole-response byte cap. Calls [onObject] for each complete object so callers
+         * can parse and flush to Room in small batches with flat heap usage.
+         */
+        internal suspend fun streamJsonArrayObjects(
+            source: okio.BufferedSource,
+            onObject: suspend (String) -> Unit
+        ): JsonStreamStats {
+            val current = java.io.ByteArrayOutputStream(512)
+            var count = 0
+            var sawArrayStart = false
+            var reachedClosingBracket = false
+            var inItem = false
+            var inString = false
+            var escaping = false
+            var depth = 0
+            try {
+                while (!source.exhausted()) {
+                    val b = source.readByte().toInt() and 0xFF
+                    if (!sawArrayStart) {
+                        when (b) {
+                            '['.code -> sawArrayStart = true
+                            ' '.code, '\n'.code, '\r'.code, '\t'.code, 0xEF, 0xBB, 0xBF -> Unit
+                            else -> return JsonStreamStats(0, false, false)
+                        }
+                        continue
+                    }
+                    if (!inItem) {
+                        when (b) {
+                            ' '.code, '\n'.code, '\r'.code, '\t'.code, ','.code -> continue
+                            ']'.code -> {
+                                reachedClosingBracket = true
+                                break
+                            }
+                            '{'.code -> {
+                                inItem = true
+                                inString = false
+                                escaping = false
+                                depth = 0
+                                current.reset()
+                            }
+                            else -> return JsonStreamStats(count, false, false)
+                        }
+                    }
+                    current.write(b)
+                    if (inString) {
+                        when {
+                            escaping -> escaping = false
+                            b == '\\'.code -> escaping = true
+                            b == '"'.code -> inString = false
+                        }
+                    } else {
+                        when (b) {
+                            '"'.code -> inString = true
+                            '{'.code, '['.code -> depth++
+                            '}'.code, ']'.code -> {
+                                depth--
+                                if (depth <= 0) {
+                                    onObject(String(current.toByteArray(), Charsets.UTF_8))
+                                    count++
+                                    inItem = false
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: java.io.EOFException) {
+                // reachedClosingBracket stays false so caller knows stream ended early
+            }
+            return JsonStreamStats(
+                objectCount = count,
+                reachedClosingBracket = reachedClosingBracket,
+                validArray = sawArrayStart
+            )
+        }
+
+        /**
          * Returns a JSON array containing at most [maxItems] complete top-level objects from
-         * the start of a JSON array read from [source]. Stops reading as soon as enough complete
-         * objects are collected, ignoring any remaining (possibly huge) provider payload.
-         * Returns null when the payload is not a JSON array or contains no complete object.
+         * the start of a JSON array read from [source]. Used strictly for the 3-item fast
+         * connection verification probe so panels aren't drained just to check connectivity.
          */
         internal fun extractJsonArraySample(
             source: okio.BufferedSource,
             maxItems: Int = 3,
             maxBytes: Int = 256 * 1024
         ): String? {
-            val limit = maxItems.coerceIn(1, 10_000)
+            val limit = maxItems.coerceAtLeast(1)
             val items = StringBuilder()
             val current = java.io.ByteArrayOutputStream()
             var count = 0
@@ -806,4 +1046,16 @@ data class VodInfoResult(
     val rating: String = "",
     val posterUrl: String = "",
     val trailerUrl: String = ""
+)
+
+data class JsonStreamStats(
+    val objectCount: Int,
+    val reachedClosingBracket: Boolean,
+    val validArray: Boolean
+)
+
+data class XtreamStreamSyncResult(
+    val itemCount: Int,
+    val completedAllItems: Boolean,
+    val error: IptvError? = null
 )

@@ -5,7 +5,7 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 /**
- * Official, fixed HTTPS update source bound exclusively to NISOU4K's target repository.
+ * Official, fixed HTTPS update sources bound exclusively to NISOU4K's target repository.
  * Every outbound request and redirect hop is validated against [TRUSTED_HOSTS].
  */
 object UpdateEndpoints {
@@ -15,15 +15,19 @@ object UpdateEndpoints {
     const val OFFICIAL_MANIFEST_URL =
         "https://raw.githubusercontent.com/$REPO_SLUG/$REPO_BRANCH/update/release-manifest.json"
 
+    const val OFFICIAL_GITHUB_LATEST_RELEASE_API_URL =
+        "https://api.github.com/repos/$REPO_SLUG/releases/latest"
+
     const val OFFICIAL_REMOTE_CONFIG_URL =
         "https://raw.githubusercontent.com/$REPO_SLUG/$REPO_BRANCH/update/remote-config.json"
 
-    const val MAX_MANIFEST_BYTES = 64L * 1024L
+    const val MAX_MANIFEST_BYTES = 128L * 1024L
     const val MAX_REMOTE_CONFIG_BYTES = 64L * 1024L
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
 
     val TRUSTED_HOSTS: Set<String> = setOf(
         "raw.githubusercontent.com",
+        "api.github.com",
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com"
@@ -47,18 +51,38 @@ object UpdateEndpoints {
     }
 
     /**
+     * Checks that a manifest or GitHub API URL belongs strictly to NISOU4K's repo when not in tests.
+     */
+    fun isTrustedRepoReleaseUrl(rawUrl: String, allowLoopbackForTests: Boolean = false): Boolean {
+        if (!isTrustedUrl(rawUrl, allowLoopbackForTests)) return false
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
+        if (allowLoopbackForTests && (host == "127.0.0.1" || host == "localhost")) return true
+        val path = uri.path.orEmpty()
+        return when (host) {
+            "github.com" -> path.startsWith("/$REPO_SLUG/releases/", ignoreCase = true)
+            "raw.githubusercontent.com" -> path.startsWith("/$REPO_SLUG/", ignoreCase = true)
+            "api.github.com" -> path.startsWith("/repos/$REPO_SLUG/releases", ignoreCase = true)
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com" -> true
+            else -> false
+        }
+    }
+
+    /**
      * Strict TLS OkHttp client that validates every redirect hop against [TRUSTED_HOSTS]
      * and never downgrades HTTPS to HTTP.
      */
     fun createUpdateHttpClient(
-        connectTimeoutSec: Long = 15L,
-        readTimeoutSec: Long = 30L,
+        connectTimeoutSec: Long = 8L,
+        readTimeoutSec: Long = 15L,
         allowLoopbackForTests: Boolean = false
     ): OkHttpClient {
         return OkHttpClient.Builder()
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
             .writeTimeout(connectTimeoutSec, TimeUnit.SECONDS)
+            .callTimeout(connectTimeoutSec + readTimeoutSec + 10L, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .addInterceptor { chain ->

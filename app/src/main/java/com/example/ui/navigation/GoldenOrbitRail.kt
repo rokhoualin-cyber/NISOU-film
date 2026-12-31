@@ -126,11 +126,11 @@ import kotlin.math.roundToInt
  *
  * Features:
  * - Always anchored to the physical RIGHT edge across Arabic (RTL), French, and English (LTR).
- * - Semi-circular / capsule glassmorphic navigation orbs for all 20 AppSection entries in exact order.
+ * - Semi-circular / capsule glassmorphic navigation orbs for all 21 AppSection entries in exact order.
  * - Single shared rotation clock driving the luminous Golden Orbit ring ONLY around the focused orb
  *   (the icon itself remains completely steady and upright).
  * - Five strictly separated visual states: Normal, Focused, Selected, Pressed, and Disabled.
- * - Smooth vertical scroll position indicator + current index counter (e.g., 01 / 20).
+ * - Smooth vertical scroll position indicator + current index counter (e.g., 01 / 21).
  * - Floating section title capsule emerging to the left on D-pad focus with zero layout jumping
  *   and vertical screen-bounds clamping.
  */

@@ -86,6 +86,8 @@ data class UpdateCheckState(
     val isResumedDownload: Boolean = false,
     val readyApkPath: String? = null,
     val pendingManifest: UpdateManifest? = null,
+    val releaseTag: String? = null,
+    val showUpdateDialog: Boolean = false,
     val showBanner: Boolean = false,
     val remoteConfig: RemoteDynamicConfig = RemoteDynamicConfig(),
     val logEntries: List<UpdateLogEntry> = emptyList(),

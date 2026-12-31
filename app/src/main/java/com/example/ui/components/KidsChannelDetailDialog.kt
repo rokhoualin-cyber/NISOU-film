@@ -245,6 +245,11 @@ fun KidsChannelDetailDialog(
                         fg = Color(0xFFDDD6FE)
                     )
                     KidsPillBadge(
+                        text = stringResource(channel.ageGroup.labelRes),
+                        bg = Color(0x33FBBF24),
+                        fg = GoldBright
+                    )
+                    KidsPillBadge(
                         text = stringResource(channel.primaryCategory.labelRes),
                         bg = Color(0x22FFFFFF),
                         fg = TextSecondary

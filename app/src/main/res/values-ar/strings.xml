@@ -2,7 +2,7 @@
     <string name="app_name">NISOU4K</string>
     <string name="tagline">منصة الترفيه الذكية 4K / 8K</string>
 
-    <!-- Sections (All 20) -->
+    <!-- Sections (All 21) -->
     <string name="sec_home">الرئيسية</string>
     <string name="sec_live_tv">القنوات المباشرة</string>
     <string name="sec_movies">الأفلام</string>
@@ -187,9 +187,22 @@
     <string name="update_banner_failed">فشل التحديث — تم الاحتفاظ بالنسخة الحالية</string>
     <string name="update_action_install">تثبيت التحديث</string>
     <string name="update_action_allow_install">السماح بالتثبيت</string>
+    <string name="update_action_now">تحديث الآن</string>
+    <string name="update_action_later">لاحقاً</string>
+    <string name="update_dialog_title">تحديث جديد متوفر</string>
+    <string name="update_dialog_source_note">إصدار رسمي من GitHub Releases • rokhoualin-cyber/NISOU-film</string>
+    <string name="update_dialog_current_version">الإصدار الحالي</string>
+    <string name="update_dialog_new_version">الإصدار الجديد</string>
+    <string name="update_dialog_changelog_title">ملخص التغييرات والإصلاحات</string>
+    <string name="update_dialog_safe_keep_note">تم الاحتفاظ بنسختك الحالية واشتراكاتك وبياناتك بأمان كامل.</string>
+    <string name="update_dialog_verifying_short">جارٍ التحقق…</string>
     <string name="update_sync_config">تحديث الإعدادات</string>
     <string name="update_logs_title">سجل التحديثات</string>
     <string name="update_logs_empty">لا توجد أحداث تحديث مسجّلة بعد.</string>
+    <string name="kids_age_preschool">2–5 سنوات</string>
+    <string name="kids_age_kids">6–9 سنوات</string>
+    <string name="kids_age_youth">10+ سنوات</string>
+    <string name="kids_age_all">كل الأعمار</string>
     <string name="subs_builtin_title">المكتبة المدمجة تعمل</string>
     <string name="subs_builtin_desc">تُحمَّل القنوات المباشرة والأفلام والمسلسلات تلقائياً عند فتح التطبيق. أضف اشتراكاً فقط إذا أردت مصدراً خاصاً إضافياً.</string>
 
@@ -262,4 +275,43 @@
     <string name="vault_sync_success">تمت مزامنة %1$d اشتراك من الخزنة.</string>
     <string name="vault_delete_confirm">هل تريد حذف هذا الاشتراك من خادم الخزنة الخاص ونسخته المحلية المدارة؟</string>
     <string name="vault_verify_and_connect">تحقق واتصال</string>
+
+    <!-- Phone -> TV Secure QR Pairing -->
+    <string name="qr_pair_tile_subtitle">الهاتف ← التلفاز</string>
+    <string name="qr_pair_tv_title">الاستقبال من الهاتف</string>
+    <string name="qr_pair_phone_title">الإرسال إلى التلفاز</string>
+    <string name="qr_pair_mode_tv">استقبال على التلفاز</string>
+    <string name="qr_pair_mode_phone">إرسال من الهاتف</string>
+    <string name="qr_pair_tv_hint">امسح رمز الاقتران هذا من تطبيق NISOU4K على هاتفك (نفس شبكة Wi‑Fi). لا يحتوي هذا الرمز على أي بيانات اشتراك.</string>
+    <string name="qr_pair_tv_pin_label">رمز PIN: %1$s</string>
+    <string name="qr_pair_tv_endpoint">الشبكة المحلية: %1$s:%2$d</string>
+    <string name="qr_pair_tv_expires">ينتهي خلال %1$s</string>
+    <string name="qr_pair_tv_waiting">بانتظار الإرسال من الهاتف…</string>
+    <string name="qr_pair_tv_received">تم استلام \"%1$s\" — جارٍ المزامنة تلقائياً…</string>
+    <string name="qr_pair_tv_no_lan">لم يتم العثور على عنوان IPv4 محلي (Wi‑Fi/LAN). اربط التلفاز بنفس شبكة الهاتف.</string>
+    <string name="qr_pair_tv_expired">انتهت صلاحية الرمز. اضغط تجديد لإنشاء رمز جديد.</string>
+    <string name="qr_pair_tv_regenerate">تجديد</string>
+    <string name="qr_pair_tv_revoke">إلغاء الرمز</string>
+    <string name="qr_pair_tv_revoked">تم إلغاء رمز الاقتران.</string>
+    <string name="qr_pair_phone_step1">1. مصدر الاشتراك (مسح QR أو صورة أو لصق)</string>
+    <string name="qr_pair_phone_step2">2. الربط بالتلفاز (مسح QR التلفاز أو إدخال يدوي)</string>
+    <string name="qr_pair_phone_continue">التالي: اختيار التلفاز</string>
+    <string name="qr_pair_phone_manual_fallback">الإدخال اليدوي</string>
+    <string name="qr_pair_phone_scan_tv">مسح رمز الاقتران بالتلفاز</string>
+    <string name="qr_pair_phone_scan_tv_hint">وجّه الكاميرا نحو رمز الاقتران الظاهر على شاشة التلفاز.</string>
+    <string name="qr_pair_phone_tv_host">عنوان التلفاز (IP:Port)</string>
+    <string name="qr_pair_phone_tv_token">رمز الاقتران (Token)</string>
+    <string name="qr_pair_phone_tv_pin">رقم PIN (6 أرقام)</string>
+    <string name="qr_pair_phone_save_local">حفظ نسخة على هذا الهاتف أيضاً</string>
+    <string name="qr_pair_phone_send_button">إرسال إلى التلفاز</string>
+    <string name="qr_pair_phone_sending">جارٍ الإرسال عبر الشبكة المحلية…</string>
+    <string name="qr_pair_phone_sent_ok">تم إرسال \"%1$s\" إلى التلفاز بنجاح!</string>
+    <string name="qr_pair_phone_unsupported">صيغة QR غير مدعومة. استخدم رابط NISOU4K أو Xtream أو M3U/M3U8 أو Stalker، أو أدخله يدوياً.</string>
+    <string name="qr_pair_phone_invalid_tv_qr">هذا الرمز ليس رمز اقتران صالحاً لتلفاز NISOU4K.</string>
+    <string name="qr_pair_phone_err_expired">انتهت صلاحية رمز التلفاز أو أُلغي. جدّده على التلفاز.</string>
+    <string name="qr_pair_phone_err_auth">رفض التلفاز الرمز أو رقم PIN.</string>
+    <string name="qr_pair_phone_err_lan">يجب أن يكون العنوان ضمن نفس الشبكة المحلية الخاصة.</string>
+    <string name="qr_pair_phone_err_too_large">حجم بيانات الاشتراك يتجاوز الحد المسموح (16 KB).</string>
+    <string name="qr_pair_phone_err_network">تعذّر الوصول إلى التلفاز (%1$s). تأكد من اتصال Wi‑Fi وأعد المحاولة.</string>
+    <string name="qr_pair_builtin_badge">مدمج</string>
 </resources>

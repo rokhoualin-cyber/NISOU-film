@@ -191,6 +191,7 @@ class KidsRepository(
             val languageTag: String,
             val region: String,
             val accessType: KidsAccessType,
+            val ageGroup: KidsAgeGroup,
             val sources: MutableList<KidsSourceEntity>,
             var epgCurrent: String?,
             var epgNext: String?
@@ -258,6 +259,7 @@ class KidsRepository(
                             languageTag = classification.languageTag,
                             region = classification.region,
                             accessType = classification.accessType,
+                            ageGroup = classification.ageGroup,
                             sources = mutableListOf(),
                             epgCurrent = prevSource?.epgCurrent,
                             epgNext = prevSource?.epgNext
@@ -303,6 +305,7 @@ class KidsRepository(
                     sourceCount = acc.sources.size,
                     isFavorite = isFav,
                     hasPlayableSource = acc.sources.isNotEmpty(),
+                    ageGroup = acc.ageGroup.code,
                     epgCurrent = acc.epgCurrent,
                     epgNext = acc.epgNext,
                     updatedAtMs = now
@@ -336,6 +339,16 @@ class KidsRepository(
                     sourceCount = 0,
                     isFavorite = dir.canonicalKey in existingFavKeys,
                     hasPlayableSource = false,
+                    ageGroup = when (dir.primaryCategory) {
+                        KidsCategory.PRESCHOOL_BABY -> KidsAgeGroup.PRESCHOOL_2_5.code
+                        KidsCategory.ANIME_ANIMATION -> KidsAgeGroup.YOUTH_10_PLUS.code
+                        KidsCategory.CARTOON_CHANNELS,
+                        KidsCategory.CARTOON_NETWORKS,
+                        KidsCategory.NICKELODEON,
+                        KidsCategory.DISNEY_ANIMATION,
+                        KidsCategory.EDUCATIONAL_KIDS -> KidsAgeGroup.KIDS_6_9.code
+                        else -> KidsAgeGroup.ALL_AGES.code
+                    },
                     epgCurrent = null,
                     epgNext = null,
                     updatedAtMs = now
@@ -436,6 +449,7 @@ class KidsRepository(
         sourceCount = sourceCount,
         isFavorite = isFavorite,
         hasPlayableSource = hasPlayableSource,
+        ageGroup = KidsAgeGroup.fromCode(ageGroup),
         epgCurrent = epgCurrent,
         epgNext = epgNext
     )

@@ -546,7 +546,7 @@ fun QrImportDialog(
 }
 
 @Composable
-private fun QrCameraScannerBox(
+internal fun QrCameraScannerBox(
     onQrDetected: (String) -> Unit,
     onCameraError: () -> Unit,
     onClose: () -> Unit
@@ -695,13 +695,13 @@ private fun analyzeQrFrame(imageProxy: ImageProxy, onFound: (String) -> Unit) {
     }
 }
 
-private sealed class QrUriDecodeResult {
+internal sealed class QrUriDecodeResult {
     data class Decoded(val text: String) : QrUriDecodeResult()
     data object NotDetected : QrUriDecodeResult()
     data object ReadError : QrUriDecodeResult()
 }
 
-private fun decodeQrFromUriMultiPass(context: Context, uri: Uri): QrUriDecodeResult {
+internal fun decodeQrFromUriMultiPass(context: Context, uri: Uri): QrUriDecodeResult {
     val rotationDeg = readExifRotationDegrees(context, uri)
     val dimensions = listOf(1024, 1600)
     var decodedAnyBitmap = false

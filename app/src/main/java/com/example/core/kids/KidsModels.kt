@@ -58,6 +58,18 @@ enum class KidsFilterMode {
     GLOBAL_GUIDE
 }
 
+enum class KidsAgeGroup(val code: String, @StringRes val labelRes: Int) {
+    PRESCHOOL_2_5("PRESCHOOL_2_5", R.string.kids_age_preschool),
+    KIDS_6_9("KIDS_6_9", R.string.kids_age_kids),
+    YOUTH_10_PLUS("YOUTH_10_PLUS", R.string.kids_age_youth),
+    ALL_AGES("ALL_AGES", R.string.kids_age_all);
+
+    companion object {
+        fun fromCode(code: String?): KidsAgeGroup =
+            entries.firstOrNull { it.code == code } ?: ALL_AGES
+    }
+}
+
 data class KidsDirectoryEntry(
     val canonicalKey: String,
     val displayName: String,
@@ -124,6 +136,7 @@ data class KidsChannelCardUi(
     val sourceCount: Int,
     val isFavorite: Boolean,
     val hasPlayableSource: Boolean,
+    val ageGroup: KidsAgeGroup = KidsAgeGroup.ALL_AGES,
     val epgCurrent: String? = null,
     val epgNext: String? = null
 )

@@ -137,13 +137,98 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         subscriptionId: Long,
         rawPortalUrl: String,
         rawMacAddress: String,
-        maxItems: Int = 1000
+        maxItems: Int = Int.MAX_VALUE
     ): Pair<List<MediaItemUi>, IptvError?> = withContext(Dispatchers.IO) {
+        val collected = mutableListOf<MediaItemUi>()
+        val res = fetchTypeStreaming(
+            subscriptionId = subscriptionId,
+            rawPortalUrl = rawPortalUrl,
+            rawMacAddress = rawMacAddress,
+            stalkerType = "itv",
+            mediaType = MediaType.LIVE,
+            categoryPrefix = "STALKER",
+            batchSize = 400,
+            maxItems = maxItems
+        ) { batch -> collected.addAll(batch) }
+        collected to res.error
+    }
+
+    suspend fun fetchLiveChannelsStreaming(
+        subscriptionId: Long,
+        rawPortalUrl: String,
+        rawMacAddress: String,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): StalkerSyncResult = withContext(Dispatchers.IO) {
+        fetchTypeStreaming(
+            subscriptionId = subscriptionId,
+            rawPortalUrl = rawPortalUrl,
+            rawMacAddress = rawMacAddress,
+            stalkerType = "itv",
+            mediaType = MediaType.LIVE,
+            categoryPrefix = "STALKER",
+            batchSize = batchSize,
+            maxItems = Int.MAX_VALUE,
+            onBatch = onBatch
+        )
+    }
+
+    suspend fun fetchVodStreaming(
+        subscriptionId: Long,
+        rawPortalUrl: String,
+        rawMacAddress: String,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): StalkerSyncResult = withContext(Dispatchers.IO) {
+        fetchTypeStreaming(
+            subscriptionId = subscriptionId,
+            rawPortalUrl = rawPortalUrl,
+            rawMacAddress = rawMacAddress,
+            stalkerType = "vod",
+            mediaType = MediaType.MOVIE,
+            categoryPrefix = "MOVIES",
+            batchSize = batchSize,
+            maxItems = Int.MAX_VALUE,
+            onBatch = onBatch
+        )
+    }
+
+    suspend fun fetchSeriesStreaming(
+        subscriptionId: Long,
+        rawPortalUrl: String,
+        rawMacAddress: String,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): StalkerSyncResult = withContext(Dispatchers.IO) {
+        fetchTypeStreaming(
+            subscriptionId = subscriptionId,
+            rawPortalUrl = rawPortalUrl,
+            rawMacAddress = rawMacAddress,
+            stalkerType = "series",
+            mediaType = MediaType.SERIES,
+            categoryPrefix = "SERIES",
+            batchSize = batchSize,
+            maxItems = Int.MAX_VALUE,
+            onBatch = onBatch
+        )
+    }
+
+    private suspend fun fetchTypeStreaming(
+        subscriptionId: Long,
+        rawPortalUrl: String,
+        rawMacAddress: String,
+        stalkerType: String,
+        mediaType: MediaType,
+        categoryPrefix: String,
+        batchSize: Int,
+        maxItems: Int,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): StalkerSyncResult {
         val base = NisouHttpClient.validateUrl(rawPortalUrl).getOrElse {
-            return@withContext emptyList<MediaItemUi>() to IptvError.InvalidUrl(it.message ?: "Invalid URL")
+            return StalkerSyncResult(0, false, IptvError.InvalidUrl(it.message ?: "Invalid URL"))
         }
         val cleanMac = NisouHttpClient.normalizeMacAddress(rawMacAddress)
-            ?: return@withContext emptyList<MediaItemUi>() to IptvError.InvalidMac()
+            ?: return StalkerSyncResult(0, false, IptvError.InvalidMac())
 
         var resolvedEndpoint: String? = null
         var token: String? = null
@@ -164,16 +249,22 @@ class StalkerClient(private val httpClient: OkHttpClient) {
             }
         }
         if (resolvedEndpoint == null || token.isNullOrBlank()) {
-            return@withContext emptyList<MediaItemUi>() to (lastError ?: IptvError.StalkerTokenFailure())
+            return StalkerSyncResult(0, false, lastError ?: IptvError.StalkerTokenFailure())
         }
-        val first = fetchChannelsInternal(subscriptionId, resolvedEndpoint, cleanMac, token, maxItems)
-        if (first.second is IptvError.StalkerTokenFailure) {
-            val (refreshedToken, refreshErr) = handshake(resolvedEndpoint, cleanMac)
-            if (!refreshedToken.isNullOrBlank() && refreshErr == null) {
-                return@withContext fetchChannelsInternal(subscriptionId, resolvedEndpoint, cleanMac, refreshedToken, maxItems)
-            }
-        }
-        first
+
+        val first = fetchPaginatedInternal(
+            subscriptionId = subscriptionId,
+            endpoint = resolvedEndpoint,
+            mac = cleanMac,
+            initialToken = token,
+            stalkerType = stalkerType,
+            mediaType = mediaType,
+            categoryPrefix = categoryPrefix,
+            batchSize = batchSize,
+            maxItems = maxItems,
+            onBatch = onBatch
+        )
+        return first
     }
 
     /**
@@ -259,6 +350,168 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         }
     }
 
+    private suspend fun fetchPaginatedInternal(
+        subscriptionId: Long,
+        endpoint: String,
+        mac: String,
+        initialToken: String,
+        stalkerType: String,
+        mediaType: MediaType,
+        categoryPrefix: String,
+        batchSize: Int,
+        maxItems: Int,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): StalkerSyncResult {
+        var token = initialToken
+        val effectiveBatch = batchSize.coerceIn(50, 1000)
+        val seenIds = HashSet<String>()
+        val batch = ArrayList<MediaItemUi>(effectiveBatch)
+        var emittedTotal = 0
+
+        suspend fun flushBatch() {
+            if (batch.isNotEmpty()) {
+                onBatch(batch.toList())
+                batch.clear()
+            }
+        }
+
+        suspend fun getWithTokenRefresh(url: String): Pair<String?, IptvError?> {
+            var res = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
+                executeStalkerGet(url, mac, token)
+            }
+            if (res.second is IptvError.StalkerTokenFailure) {
+                val (freshToken, freshErr) = handshake(endpoint, mac)
+                if (!freshToken.isNullOrBlank() && freshErr == null) {
+                    token = freshToken
+                    res = executeStalkerGet(url, mac, token)
+                }
+            }
+            return res
+        }
+
+        // For Live TV, attempt get_all_channels first; if it reports total_items > received or
+        // fails/returns empty, follow get_ordered_list pagination until completion.
+        var totalExpected: Int? = null
+        var startPage = 1
+        if (stalkerType == "itv") {
+            val allUrl = "$endpoint?type=itv&action=get_all_channels&JsHttpRequest=1-xml"
+            val (body, err) = getWithTokenRefresh(allUrl)
+            if (err == null && !body.isNullOrBlank()) {
+                val js = runCatching { JSONObject(body).optJSONObject("js") }.getOrNull()
+                val dataArray = js?.optJSONArray("data")
+                if (dataArray != null && dataArray.length() > 0) {
+                    val reportedTotal = js.optInt("total_items", -1).takeIf { it > 0 }
+                    totalExpected = reportedTotal
+                    for (i in 0 until dataArray.length()) {
+                        if (emittedTotal >= maxItems) break
+                        val obj = dataArray.optJSONObject(i) ?: continue
+                        val rawId = obj.optString("id").ifBlank { "${obj.optString("name")}|${obj.optString("cmd")}" }
+                        if (!seenIds.add(rawId)) continue
+                        val item = parseStalkerItem(subscriptionId, obj, rawId, mediaType, categoryPrefix) ?: continue
+                        batch.add(item)
+                        emittedTotal++
+                        if (batch.size >= effectiveBatch) flushBatch()
+                    }
+                    flushBatch()
+                    // Complete if we reached maxItems, or total_items was satisfied, or no pagination needed.
+                    if (emittedTotal >= maxItems || reportedTotal == null || seenIds.size >= reportedTotal) {
+                        return StalkerSyncResult(emittedTotal, completedAllPages = true, error = null)
+                    }
+                    // Otherwise continue with get_ordered_list to fetch any remaining pages.
+                    val pageSize = js.optInt("max_page_items", 14).coerceAtLeast(1)
+                    startPage = (seenIds.size / pageSize) + 1
+                }
+            } else if (err != null && emittedTotal == 0 && maxItems < Int.MAX_VALUE) {
+                return StalkerSyncResult(0, completedAllPages = false, error = err)
+            }
+        }
+
+        // Paginate via get_ordered_list until empty page, zero new IDs, or total_items reached.
+        var page = startPage
+        var lastError: IptvError? = null
+        while (emittedTotal < maxItems) {
+            val pageUrl = "$endpoint?type=$stalkerType&action=get_ordered_list&p=$page&JsHttpRequest=1-xml"
+            val (body, err) = getWithTokenRefresh(pageUrl)
+            if (err != null) {
+                lastError = err
+                break
+            }
+            val js = runCatching { JSONObject(body.orEmpty()).optJSONObject("js") }.getOrNull()
+            val dataArray = js?.optJSONArray("data")
+            if (dataArray == null || dataArray.length() == 0) {
+                // Reached the end of available pages cleanly
+                flushBatch()
+                return if (emittedTotal == 0 && page == 1 && stalkerType == "itv") {
+                    StalkerSyncResult(0, completedAllPages = true, error = IptvError.EmptyResponse())
+                } else {
+                    StalkerSyncResult(emittedTotal, completedAllPages = true, error = null)
+                }
+            }
+            val reportedTotal = js.optInt("total_items", -1).takeIf { it > 0 }
+            if (reportedTotal != null) totalExpected = reportedTotal
+
+            var addedThisPage = 0
+            for (i in 0 until dataArray.length()) {
+                if (emittedTotal >= maxItems) break
+                val obj = dataArray.optJSONObject(i) ?: continue
+                val rawId = obj.optString("id").ifBlank { "${obj.optString("name")}|${obj.optString("cmd")}" }
+                if (!seenIds.add(rawId)) continue
+                val item = parseStalkerItem(subscriptionId, obj, rawId, mediaType, categoryPrefix) ?: continue
+                batch.add(item)
+                emittedTotal++
+                addedThisPage++
+                if (batch.size >= effectiveBatch) flushBatch()
+            }
+            flushBatch()
+
+            if (addedThisPage == 0) {
+                // Guard against broken panels returning the same page forever
+                return StalkerSyncResult(emittedTotal, completedAllPages = true, error = null)
+            }
+            val expected = totalExpected
+            if (expected != null && seenIds.size >= expected) {
+                return StalkerSyncResult(emittedTotal, completedAllPages = true, error = null)
+            }
+            page++
+        }
+        flushBatch()
+        val completed = lastError == null
+        return StalkerSyncResult(
+            itemCount = emittedTotal,
+            completedAllPages = completed,
+            error = lastError
+        )
+    }
+
+    private fun parseStalkerItem(
+        subscriptionId: Long,
+        obj: JSONObject,
+        rawId: String,
+        mediaType: MediaType,
+        categoryPrefix: String
+    ): MediaItemUi? {
+        val name = obj.optString("name").ifBlank { obj.optString("o_name") }.trim()
+        val cmd = obj.optString("cmd").replace(Regex("^ffrt\\s+|^ffmpeg\\s+"), "").trim()
+        if (name.isEmpty() || cmd.isEmpty()) return null
+        val logo = obj.optString("logo").ifBlank { obj.optString("screenshot_uri") }
+        val category = obj.optString("category_name").ifBlank { categoryPrefix }
+        val section = M3uParser.inferSectionTag(category, name, mediaType)
+        val lang = M3uParser.inferLanguageTag(category, name)
+        val year = obj.optString("year").take(4).toIntOrNull()
+        return MediaItemUi(
+            id = M3uParser.stableId(subscriptionId, "STALKER_${mediaType.name}_$rawId"),
+            subscriptionId = subscriptionId,
+            title = name,
+            streamUrl = cmd,
+            logoUrl = logo,
+            category = category,
+            sectionTag = section,
+            languageTag = lang,
+            mediaType = mediaType,
+            year = year
+        )
+    }
+
     private suspend fun fetchChannelsInternal(
         subscriptionId: Long,
         endpoint: String,
@@ -266,41 +519,19 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         token: String,
         maxItems: Int
     ): Pair<List<MediaItemUi>, IptvError?> {
-        val url = "$endpoint?type=itv&action=get_all_channels&JsHttpRequest=1-xml"
-        val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
-            executeStalkerGet(url, mac, token)
-        }
-        if (err != null) return emptyList<MediaItemUi>() to err
-        val dataArray = runCatching {
-            JSONObject(body.orEmpty()).optJSONObject("js")?.optJSONArray("data")
-        }.getOrNull() ?: return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
-
-        val result = mutableListOf<MediaItemUi>()
-        val count = minOf(dataArray.length(), maxItems)
-        for (i in 0 until count) {
-            val obj = dataArray.optJSONObject(i) ?: continue
-            val name = obj.optString("name").trim()
-            val cmd = obj.optString("cmd").replace(Regex("^ffrt\\s+|^ffmpeg\\s+"), "").trim()
-            if (name.isEmpty() || cmd.isEmpty()) continue
-            val logo = obj.optString("logo")
-            val id = obj.optString("id").ifBlank { "$i" }
-            val section = M3uParser.inferSectionTag("STALKER", name, MediaType.LIVE)
-            val lang = M3uParser.inferLanguageTag("STALKER", name)
-            result.add(
-                MediaItemUi(
-                    id = M3uParser.stableId(subscriptionId, "STALKER_$id"),
-                    subscriptionId = subscriptionId,
-                    title = name,
-                    streamUrl = cmd,
-                    logoUrl = logo,
-                    category = section,
-                    sectionTag = section,
-                    languageTag = lang,
-                    mediaType = MediaType.LIVE
-                )
-            )
-        }
-        return result to null
+        val collected = mutableListOf<MediaItemUi>()
+        val res = fetchPaginatedInternal(
+            subscriptionId = subscriptionId,
+            endpoint = endpoint,
+            mac = mac,
+            initialToken = token,
+            stalkerType = "itv",
+            mediaType = MediaType.LIVE,
+            categoryPrefix = "STALKER",
+            batchSize = 400,
+            maxItems = maxItems
+        ) { collected.addAll(it) }
+        return collected to res.error
     }
 
     private fun executeStalkerGet(
@@ -347,3 +578,9 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         }
     }
 }
+
+data class StalkerSyncResult(
+    val itemCount: Int,
+    val completedAllPages: Boolean,
+    val error: IptvError? = null
+)

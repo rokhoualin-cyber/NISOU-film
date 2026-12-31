@@ -93,6 +93,28 @@ class MediaRepository(private val dbManager: SubscriptionDatabaseManager) {
             .map { list -> list.map { it.toUi(subscriptionId) } }
     }
 
+    fun pagedSearch(
+        subscriptionId: Long?,
+        query: String,
+        langFilter: String,
+        sectionFilter: String,
+        yearFilter: Int
+    ): Flow<PagingData<MediaItemUi>> {
+        if (subscriptionId == null) return flowOf(PagingData.empty())
+        val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+        return Pager(
+            config = PagingConfig(pageSize = 40, prefetchDistance = 12, enablePlaceholders = false),
+            pagingSourceFactory = {
+                dao.pagingSearch(
+                    query = query.trim(),
+                    langFilter = langFilter.trim(),
+                    sectionFilter = sectionFilter.trim(),
+                    yearFilter = yearFilter
+                )
+            }
+        ).flow.map { data -> data.map { it.toUi(subscriptionId) } }
+    }
+
     /**
      * Cinematic Home rails: movies ordered by the provider playlist, preferring the dedicated
      * MOVIES/CINEMA sections when present and falling back to any movie in the catalog.
@@ -210,24 +232,47 @@ class MediaRepository(private val dbManager: SubscriptionDatabaseManager) {
     }
 
     /**
-     * Loads the playback queue for the current section (channel zapping for LIVE, next/previous
-     * title for VOD) in the original provider order, bounded to keep memory flat on TV boxes.
+     * Loads a sliding playback queue window centered on [item]'s actual `rowid` position in SQLite.
+     * Has NO 8000 / 3000 catalog cap: zapping works smoothly at any index (even past 100,000)
+     * while keeping player memory constant.
      */
-    suspend fun queueForItem(subscriptionId: Long, item: MediaItemUi, section: AppSection): List<MediaItemUi> =
-        withContext(Dispatchers.IO) {
-            val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
-            val limit = if (item.mediaType == MediaType.LIVE) 8000 else 3000
-            val filter = section.catalogFilter
-            val entities = when {
-                item.mediaType == MediaType.LIVE -> dao.queueByMediaType(MediaType.LIVE.name, limit)
-                !filter.isNullOrBlank() && filter != "MOVIES" && filter != "SERIES" -> {
-                    val bySection = dao.queueBySectionAndType(filter, item.mediaType.name, limit)
-                    if (bySection.isNotEmpty()) bySection else dao.queueByMediaType(item.mediaType.name, limit)
-                }
-                else -> dao.queueByMediaType(item.mediaType.name, limit)
+    suspend fun queueForItem(
+        subscriptionId: Long,
+        item: MediaItemUi,
+        section: AppSection,
+        halfWindow: Int = 250
+    ): List<MediaItemUi> = withContext(Dispatchers.IO) {
+        val dao = dbManager.databaseFor(subscriptionId).mediaItemDao()
+        val window = halfWindow.coerceIn(25, 1000)
+        val anchorRowId = dao.getRowIdById(item.id)
+        val filter = section.catalogFilter
+        val useSectionFilter = item.mediaType != MediaType.LIVE &&
+            !filter.isNullOrBlank() && filter != "MOVIES" && filter != "SERIES"
+
+        val entities = if (anchorRowId != null) {
+            val sectionSlice = if (useSectionFilter) {
+                val before = dao.queueSectionBeforeAnchor(filter, item.mediaType.name, anchorRowId, window).asReversed()
+                val after = dao.queueSectionAfterAnchor(filter, item.mediaType.name, anchorRowId, window)
+                before + after
+            } else emptyList()
+            if (sectionSlice.isNotEmpty()) {
+                sectionSlice
+            } else {
+                val before = dao.queueBeforeAnchor(item.mediaType.name, anchorRowId, window).asReversed()
+                val after = dao.queueAfterAnchor(item.mediaType.name, anchorRowId, window)
+                before + after
             }
-            entities.map { it.toUi(subscriptionId) }
+        } else {
+            val fallbackLimit = window * 2
+            if (useSectionFilter) {
+                val bySection = dao.queueBySectionAndType(filter, item.mediaType.name, fallbackLimit)
+                if (bySection.isNotEmpty()) bySection else dao.queueByMediaType(item.mediaType.name, fallbackLimit)
+            } else {
+                dao.queueByMediaType(item.mediaType.name, fallbackLimit)
+            }
         }
+        entities.map { it.toUi(subscriptionId) }
+    }
 
     suspend fun clearActiveCatalog(subscriptionId: Long) = withContext(Dispatchers.IO) {
         dbManager.databaseFor(subscriptionId).mediaItemDao().clearAll()

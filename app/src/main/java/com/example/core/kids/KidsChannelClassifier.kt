@@ -9,7 +9,8 @@ data class KidsClassification(
     val categories: Set<KidsCategory>,
     val languageTag: String,
     val region: String,
-    val accessType: KidsAccessType
+    val accessType: KidsAccessType,
+    val ageGroup: KidsAgeGroup = KidsAgeGroup.ALL_AGES
 )
 
 /**
@@ -196,6 +197,7 @@ object KidsChannelClassifier {
         }
 
         val accessType = dirMatch?.accessType ?: KidsAccessType.ENCRYPTED_SUBSCRIPTION
+        val ageGroup = inferAgeGroup(primary, categories, rawCombined)
 
         return KidsClassification(
             canonicalKey = canonicalKey,
@@ -204,8 +206,30 @@ object KidsChannelClassifier {
             categories = categories,
             languageTag = lang,
             region = region,
-            accessType = accessType
+            accessType = accessType,
+            ageGroup = ageGroup
         )
+    }
+
+    private fun inferAgeGroup(
+        primary: KidsCategory,
+        categories: Set<KidsCategory>,
+        rawCombined: String
+    ): KidsAgeGroup = when {
+        primary == KidsCategory.PRESCHOOL_BABY ||
+            KidsCategory.PRESCHOOL_BABY in categories ||
+            containsAny(rawCombined, PRESCHOOL_KEYWORDS) -> KidsAgeGroup.PRESCHOOL_2_5
+        primary == KidsCategory.ANIME_ANIMATION ||
+            KidsCategory.ANIME_ANIMATION in categories ||
+            containsAny(rawCombined, "teen", "youth", "toonami", "shonen") -> KidsAgeGroup.YOUTH_10_PLUS
+        primary in setOf(
+            KidsCategory.CARTOON_CHANNELS,
+            KidsCategory.CARTOON_NETWORKS,
+            KidsCategory.NICKELODEON,
+            KidsCategory.DISNEY_ANIMATION,
+            KidsCategory.EDUCATIONAL_KIDS
+        ) -> KidsAgeGroup.KIDS_6_9
+        else -> KidsAgeGroup.ALL_AGES
     }
 
     private fun isExcluded(rawCombined: String, normTitle: String): Boolean {

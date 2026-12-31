@@ -113,6 +113,104 @@ object UpdateVerifier {
     }
 
     /**
+     * Parses GitHub Releases API `/releases/latest` JSON into a strict [UpdateManifest].
+     *
+     * Supports:
+     * - Version tag formats: `v1.2+5`, `v1.2-b5`, `v1.2-5`, `v1.2` (derives deterministic versionCode).
+     * - Release asset `.apk` strictly from official trusted HTTPS GitHub Release hosts.
+     * - SHA-256 extracted from asset `digest` (`sha256:<64-hex>`) or optional embedded `sha256:` line in body.
+     *   If missing, rejects unsafe installation unless [fallbackManifest] supplies the digest.
+     */
+    fun parseGithubLatestReleaseJson(
+        rawJson: String,
+        allowLoopbackForTests: Boolean = false
+    ): Result<UpdateManifest> {
+        return runCatching {
+            val obj = JSONObject(rawJson)
+            if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) {
+                error("Latest GitHub release is draft or prerelease.")
+            }
+            val tag = obj.optString("tag_name").trim()
+            require(tag.isNotEmpty()) { "GitHub release missing tag_name." }
+            val (parsedName, parsedCode) = parseReleaseTag(tag)
+            val bodyNotes = RedactedLogger.redactText(obj.optString("body").trim()).take(800)
+            val publishedAt = obj.optString("published_at").trim().take(40)
+
+            val assets = obj.optJSONArray("assets")
+                ?: error("GitHub release has no attached APK asset.")
+            var apkUrl = ""
+            var sizeBytes = 0L
+            var sha256 = ""
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name").trim()
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                val dlUrl = asset.optString("browser_download_url").trim()
+                if (dlUrl.isEmpty()) continue
+                apkUrl = dlUrl
+                sizeBytes = asset.optLong("size", 0L)
+                val rawDigest = asset.optString("digest").trim()
+                if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
+                    sha256 = rawDigest.substringAfter(":").trim().lowercase()
+                }
+                break
+            }
+
+            if (sha256.isEmpty() && bodyNotes.isNotEmpty()) {
+                val match = Regex("""sha[-_]?256\s*[:=]\s*([0-9a-fA-F]{64})""", RegexOption.IGNORE_CASE)
+                    .find(bodyNotes)
+                if (match != null) {
+                    sha256 = match.groupValues[1].lowercase()
+                }
+            }
+
+            require(apkUrl.isNotEmpty()) { "GitHub release does not contain an APK file." }
+            require(UpdateEndpoints.isTrustedRepoReleaseUrl(apkUrl, allowLoopbackForTests)) {
+                "GitHub release APK URL is not from the official NISOU4K repository."
+            }
+            require(HEX_64_REGEX.matches(sha256)) {
+                "GitHub release APK is missing a valid SHA-256 checksum."
+            }
+            require(sizeBytes in 1..UpdateEndpoints.MAX_APK_BYTES) {
+                "GitHub release APK size is out of safe bounds."
+            }
+
+            UpdateManifest(
+                versionCode = parsedCode,
+                versionName = parsedName,
+                apkUrl = apkUrl,
+                sizeBytes = sizeBytes,
+                sha256 = sha256,
+                releaseNotes = bodyNotes,
+                minSupportedVersionCode = 1,
+                mandatory = false,
+                publishedAtIso = publishedAt
+            )
+        }
+    }
+
+    /**
+     * Extracts clean (versionName, versionCode) from tags like `v1.2+5`, `v1.2.3-b12`, or `v1.2`.
+     */
+    fun parseReleaseTag(rawTag: String): Pair<String, Int> {
+        val clean = rawTag.trim().removePrefix("v").removePrefix("V")
+        val codeMatch = Regex("""(?:[+\-](?:b|build|code)?)(\d+)$""", RegexOption.IGNORE_CASE).find(clean)
+        if (codeMatch != null) {
+            val code = codeMatch.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
+            val name = clean.substring(0, codeMatch.range.first).trim().ifBlank { clean }
+            return name to code
+        }
+        val parts = clean.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+        val derivedCode = when {
+            parts.size >= 3 -> parts[0] * 10000 + parts[1] * 100 + parts[2]
+            parts.size == 2 -> parts[0] * 100 + parts[1]
+            parts.size == 1 -> parts[0]
+            else -> 1
+        }.coerceAtLeast(1)
+        return clean.ifBlank { "1.0" } to derivedCode
+    }
+
+    /**
      * Parses remote dynamic JSON config strictly as inert data.
      * Never accepts executable URLs, scripts, .dex/.jar/.so paths, or subscription overrides.
      */

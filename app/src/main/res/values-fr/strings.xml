@@ -2,7 +2,7 @@
     <string name="app_name">NISOU4K</string>
     <string name="tagline">Plateforme Intelligente 4K / 8K</string>
 
-    <!-- Sections (All 20) -->
+    <!-- Sections (All 21) -->
     <string name="sec_home">Accueil</string>
     <string name="sec_live_tv">TV en direct</string>
     <string name="sec_movies">Films</string>
@@ -187,9 +187,22 @@
     <string name="update_banner_failed">Échec — version actuelle conservée</string>
     <string name="update_action_install">Installer</string>
     <string name="update_action_allow_install">Autoriser</string>
+    <string name="update_action_now">Mettre à jour</string>
+    <string name="update_action_later">Plus tard</string>
+    <string name="update_dialog_title">Nouvelle mise à jour</string>
+    <string name="update_dialog_source_note">GitHub Releases officiel • rokhoualin-cyber/NISOU-film</string>
+    <string name="update_dialog_current_version">Version actuelle</string>
+    <string name="update_dialog_new_version">Nouvelle version</string>
+    <string name="update_dialog_changelog_title">Nouveautés et correctifs</string>
+    <string name="update_dialog_safe_keep_note">Votre version actuelle et vos abonnements restent intacts.</string>
+    <string name="update_dialog_verifying_short">Vérification…</string>
     <string name="update_sync_config">Sync Config</string>
     <string name="update_logs_title">Journal</string>
     <string name="update_logs_empty">Aucun événement enregistré.</string>
+    <string name="kids_age_preschool">2–5 ans</string>
+    <string name="kids_age_kids">6–9 ans</string>
+    <string name="kids_age_youth">10+ ans</string>
+    <string name="kids_age_all">Tous âges</string>
     <string name="subs_builtin_title">Catalogue intégré actif</string>
     <string name="subs_builtin_desc">Les chaînes, films et séries se chargent automatiquement au lancement. Ajoutez un abonnement seulement pour une source privée supplémentaire.</string>
 
@@ -262,4 +275,43 @@
     <string name="vault_sync_success">%1$d abonnement(s) synchronisé(s).</string>
     <string name="vault_delete_confirm">Supprimer cet abonnement de votre serveur privé et sa copie locale gérée ?</string>
     <string name="vault_verify_and_connect">Vérifier et connecter</string>
+
+    <!-- Phone -> TV Secure QR Pairing -->
+    <string name="qr_pair_tile_subtitle">Téléphone → TV</string>
+    <string name="qr_pair_tv_title">Recevoir du téléphone</string>
+    <string name="qr_pair_phone_title">Envoyer vers la TV</string>
+    <string name="qr_pair_mode_tv">Réception TV</string>
+    <string name="qr_pair_mode_phone">Envoi téléphone</string>
+    <string name="qr_pair_tv_hint">Scannez ce code avec NISOU4K sur votre téléphone (même Wi‑Fi). Aucun identifiant d\'abonnement n\'est contenu dans ce QR.</string>
+    <string name="qr_pair_tv_pin_label">PIN : %1$s</string>
+    <string name="qr_pair_tv_endpoint">LAN : %1$s:%2$d</string>
+    <string name="qr_pair_tv_expires">Expire dans %1$s</string>
+    <string name="qr_pair_tv_waiting">En attente du téléphone…</string>
+    <string name="qr_pair_tv_received">Reçu « %1$s » — synchronisation automatique…</string>
+    <string name="qr_pair_tv_no_lan">Aucune adresse IPv4 LAN privée détectée. Connectez la TV au même réseau que votre téléphone.</string>
+    <string name="qr_pair_tv_expired">Code expiré. Appuyez sur Régénérer.</string>
+    <string name="qr_pair_tv_regenerate">Régénérer</string>
+    <string name="qr_pair_tv_revoke">Révoquer</string>
+    <string name="qr_pair_tv_revoked">Code d\'appairage révoqué.</string>
+    <string name="qr_pair_phone_step1">1. Source (Scanner QR, Image ou Coller)</string>
+    <string name="qr_pair_phone_step2">2. Appairer la TV (QR TV ou Saisie manuelle)</string>
+    <string name="qr_pair_phone_continue">Suivant : Choisir la TV</string>
+    <string name="qr_pair_phone_manual_fallback">Saisie manuelle</string>
+    <string name="qr_pair_phone_scan_tv">Scanner le QR de la TV</string>
+    <string name="qr_pair_phone_scan_tv_hint">Pointez la caméra vers le code QR affiché sur votre TV.</string>
+    <string name="qr_pair_phone_tv_host">IP TV / Hôte:Port</string>
+    <string name="qr_pair_phone_tv_token">Jeton d\'appairage</string>
+    <string name="qr_pair_phone_tv_pin">PIN à 6 chiffres</string>
+    <string name="qr_pair_phone_save_local">Enregistrer aussi sur ce téléphone</string>
+    <string name="qr_pair_phone_send_button">Envoyer vers la TV</string>
+    <string name="qr_pair_phone_sending">Envoi sécurisé via LAN…</string>
+    <string name="qr_pair_phone_sent_ok">« %1$s » envoyé à la TV avec succès !</string>
+    <string name="qr_pair_phone_unsupported">Format QR non pris en charge. Utilisez un lien NISOU4K, Xtream, M3U/M3U8 ou Stalker, ou saisissez manuellement.</string>
+    <string name="qr_pair_phone_invalid_tv_qr">Ce code n\'est pas un QR d\'appairage TV NISOU4K valide.</string>
+    <string name="qr_pair_phone_err_expired">Code TV expiré ou révoqué. Régénérez-le sur la TV.</string>
+    <string name="qr_pair_phone_err_auth">Jeton ou PIN refusé par la TV.</string>
+    <string name="qr_pair_phone_err_lan">L\'adresse cible doit appartenir au réseau local privé.</string>
+    <string name="qr_pair_phone_err_too_large">La charge dépasse la limite de 16 Ko.</string>
+    <string name="qr_pair_phone_err_network">Impossible de joindre la TV (%1$s). Vérifiez le Wi‑Fi.</string>
+    <string name="qr_pair_builtin_badge">Intégré</string>
 </resources>

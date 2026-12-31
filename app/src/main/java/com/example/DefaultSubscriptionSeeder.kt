@@ -1,49 +1,47 @@
 package com.example
 
-import com.example.core.data.SubscriptionRepository
 import com.example.core.data.SubscriptionDao
+import com.example.core.data.SubscriptionRepository
 import com.example.core.model.BuiltInSubscription
 import com.example.core.model.ProtocolType
 
+internal data class BuiltInSourceSpec(
+    val rawName: String,
+    val rawUrl: String,
+    val type: ProtocolType
+)
+
 /**
- * Installs the owner's built-in IPTV sources once on each device.
+ * Installs the owner's configured built-in IPTV sources once on each device.
  * Existing subscriptions are preserved; repeated launches never create duplicates.
  *
- * The provider names are stored with the hidden built-in marker so the UI can recognize
- * them and keep their host/credentials out of subscription cards and diagnostics.
- * The primary "Noor TV Mine 4K" source is read from the build-time BUILTIN_IPTV_URL secret
- * (injected by CI) instead of being hardcoded in source control.
+ * Credentials are read strictly from build-time secrets (BUILTIN_IPTV_URL_1/2/3 via CI/.env)
+ * and never hardcoded in source control. Empty or DISABLED slots are skipped silently so no
+ * fake or empty cards are ever created.
  */
 internal class DefaultSubscriptionSeeder(
     private val dao: SubscriptionDao,
-    private val repository: SubscriptionRepository
+    private val repository: SubscriptionRepository,
+    private val sources: List<BuiltInSourceSpec> = defaultBuildConfigSources()
 ) {
     suspend fun seed(): List<Long> {
-        val defaults = buildList {
-            val builtInUrl = runCatching {
-                BuiltInSubscription.normalizeConfiguredUrl(BuildConfig.BUILTIN_IPTV_URL)
+        val normalized = sources.mapNotNull { spec ->
+            val url = runCatching {
+                BuiltInSubscription.normalizeConfiguredUrl(spec.rawUrl)
             }.getOrDefault("")
-            if (builtInUrl.isNotBlank()) {
-                add(
-                    Triple(
-                        "Noor TV Mine 4K",
-                        builtInUrl,
-                        ProtocolType.M3U8
-                    )
-                )
-            }
+            if (url.isBlank()) null else spec.copy(rawUrl = url)
         }
 
         val seededIds = mutableListOf<Long>()
-        defaults.forEach { (rawName, url, type) ->
-            val storedName = BuiltInSubscription.markedName(rawName)
+        normalized.forEach { spec ->
+            val storedName = BuiltInSubscription.markedName(spec.rawName)
             // Look up both the marked name and the legacy plain name so upgrades stay idempotent.
-            val existing = dao.getByName(storedName) ?: dao.getByName(rawName)
+            val existing = dao.getByName(storedName) ?: dao.getByName(spec.rawName)
             if (existing == null) {
                 repository.addOrUpdateSubscription(
                     name = storedName,
-                    type = type,
-                    serverUrl = url,
+                    type = spec.type,
+                    serverUrl = spec.rawUrl,
                     username = "",
                     password = "",
                     macAddress = "",
@@ -53,5 +51,25 @@ internal class DefaultSubscriptionSeeder(
             (existing ?: dao.getByName(storedName))?.id?.let(seededIds::add)
         }
         return seededIds
+    }
+
+    companion object {
+        fun defaultBuildConfigSources(): List<BuiltInSourceSpec> = listOf(
+            BuiltInSourceSpec(
+                rawName = "Noor TV Mine 4K",
+                rawUrl = BuildConfig.BUILTIN_IPTV_URL_1.ifBlank { BuildConfig.BUILTIN_IPTV_URL },
+                type = ProtocolType.M3U8
+            ),
+            BuiltInSourceSpec(
+                rawName = "Falcon VIP",
+                rawUrl = BuildConfig.BUILTIN_IPTV_URL_2,
+                type = ProtocolType.M3U8
+            ),
+            BuiltInSourceSpec(
+                rawName = "Koko Premium 4K",
+                rawUrl = BuildConfig.BUILTIN_IPTV_URL_3,
+                type = ProtocolType.M3U8
+            )
+        )
     }
 }

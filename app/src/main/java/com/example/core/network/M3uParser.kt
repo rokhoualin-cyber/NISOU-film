@@ -22,7 +22,31 @@ object M3uParser {
         maxItems: Int = Int.MAX_VALUE
     ): List<MediaItemUi> {
         val result = mutableListOf<MediaItemUi>()
+        parseInternal(
+            reader = reader,
+            subscriptionId = subscriptionId,
+            maxItems = maxItems
+        ) { item ->
+            result.add(item)
+        }
+        return result
+    }
+
+    /**
+     * Streams an M3U/M3U8 playlist of arbitrary size with NO fixed cap.
+     * Flushes items directly to [onBatch] in chunks of [batchSize] so heap usage stays flat
+     * even for 100,000+ channel playlists. Returns total items emitted.
+     */
+    suspend fun parseStreaming(
+        reader: Reader,
+        subscriptionId: Long,
+        batchSize: Int = 400,
+        onBatch: suspend (List<MediaItemUi>) -> Unit
+    ): Int {
+        val effectiveBatch = batchSize.coerceIn(50, 1000)
         val br = if (reader is BufferedReader) reader else BufferedReader(reader)
+        val batch = ArrayList<MediaItemUi>(effectiveBatch)
+        var totalCount = 0
 
         var pendingTitle: String? = null
         var pendingLogo = ""
@@ -32,14 +56,11 @@ object M3uParser {
         val pendingHeaders = linkedMapOf<String, String>()
 
         while (true) {
-            if (result.size >= maxItems) break
             val rawLine = br.readLine() ?: break
             val line = rawLine.trim()
             if (line.isEmpty()) continue
 
             if (line.startsWith("#EXTINF:", ignoreCase = true)) {
-                // A new entry owns its own VLC request headers. If a previous entry was
-                // malformed/incomplete (no URL), never leak its headers into this channel.
                 pendingHeaders.clear()
                 val attrs = mutableMapOf<String, String>()
                 ATTR_REGEX.findAll(line).forEach { match ->
@@ -64,56 +85,104 @@ object M3uParser {
                     pendingGroup = extGroup
                 }
             } else if (line.startsWith("#EXTVLCOPT:", ignoreCase = true)) {
-                val opt = line.substringAfter(':').trim()
-                when {
-                    opt.startsWith("http-user-agent=", ignoreCase = true) -> {
-                        val ua = opt.substringAfter('=').trim()
-                        if (ua.isNotEmpty()) pendingHeaders["User-Agent"] = ua
-                    }
-                    opt.startsWith("http-referrer=", ignoreCase = true) ||
-                        opt.startsWith("http-referer=", ignoreCase = true) -> {
-                        val ref = opt.substringAfter('=').trim()
-                        if (ref.isNotEmpty()) pendingHeaders["Referer"] = ref
-                    }
-                    opt.startsWith("http-origin=", ignoreCase = true) -> {
-                        val origin = opt.substringAfter('=').trim()
-                        if (origin.isNotEmpty()) pendingHeaders["Origin"] = origin
-                    }
-                }
+                applyVlcOpt(line, pendingHeaders)
             } else if (line.startsWith("#")) {
-                // Skip other metadata headers such as #EXTM3U
                 continue
-            } else if (
-                line.startsWith("http://", true) ||
-                line.startsWith("https://", true) ||
-                line.startsWith("rtmp://", true) ||
-                line.startsWith("rtsp://", true)
-            ) {
-                val title = pendingTitle?.takeIf { it.isNotBlank() }
-                    ?: line.substringAfterLast('/').substringBefore('?').ifBlank { "Stream ${result.size + 1}" }
-                val mediaType = inferMediaType(line, pendingGroup, title)
-                val sectionTag = inferSectionTag(pendingGroup, title, mediaType)
-                val langTag = inferLanguageTag(pendingGroup, title)
-                val year = YEAR_REGEX.find(title)?.groupValues?.get(1)?.toIntOrNull()
-                val stableId = stableId(subscriptionId, pendingId.ifBlank { "$title|$line" })
-                val allowsDownload = mediaType != MediaType.LIVE &&
-                    (line.contains(".mp4", true) || line.contains(".mkv", true))
+            } else if (isSupportedStreamUrl(line)) {
+                val item = buildM3uItem(
+                    subscriptionId = subscriptionId,
+                    index = totalCount + 1,
+                    line = line,
+                    pendingTitle = pendingTitle,
+                    pendingLogo = pendingLogo,
+                    pendingGroup = pendingGroup,
+                    pendingId = pendingId,
+                    pendingSubtitle = pendingSubtitle,
+                    pendingHeaders = pendingHeaders
+                )
+                batch.add(item)
+                totalCount++
+                if (batch.size >= effectiveBatch) {
+                    onBatch(batch.toList())
+                    batch.clear()
+                }
+                pendingTitle = null
+                pendingLogo = ""
+                pendingGroup = ""
+                pendingId = ""
+                pendingSubtitle = null
+                pendingHeaders.clear()
+            }
+        }
+        if (batch.isNotEmpty()) {
+            onBatch(batch.toList())
+            batch.clear()
+        }
+        return totalCount
+    }
 
-                result.add(
-                    MediaItemUi(
-                        id = stableId,
+    private inline fun parseInternal(
+        reader: Reader,
+        subscriptionId: Long,
+        maxItems: Int,
+        onItem: (MediaItemUi) -> Unit
+    ) {
+        val br = if (reader is BufferedReader) reader else BufferedReader(reader)
+        var emitted = 0
+
+        var pendingTitle: String? = null
+        var pendingLogo = ""
+        var pendingGroup = ""
+        var pendingId = ""
+        var pendingSubtitle: String? = null
+        val pendingHeaders = linkedMapOf<String, String>()
+
+        while (emitted < maxItems) {
+            val rawLine = br.readLine() ?: break
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                pendingHeaders.clear()
+                val attrs = mutableMapOf<String, String>()
+                ATTR_REGEX.findAll(line).forEach { match ->
+                    val value = match.groupValues[2]
+                        .ifEmpty { match.groupValues[3] }
+                        .ifEmpty { match.groupValues[4] }
+                    attrs[match.groupValues[1].lowercase()] = value.trim()
+                }
+                pendingLogo = attrs["tvg-logo"].orEmpty()
+                pendingGroup = attrs["group-title"].orEmpty()
+                pendingId = attrs["tvg-id"].orEmpty()
+                pendingSubtitle = attrs["tvg-sub"] ?: attrs["subtitles"]
+                val commaIdx = line.lastIndexOf(',')
+                pendingTitle = if (commaIdx >= 0 && commaIdx + 1 < line.length) {
+                    line.substring(commaIdx + 1).trim()
+                } else {
+                    attrs["tvg-name"].orEmpty()
+                }
+            } else if (line.startsWith("#EXTGRP:", ignoreCase = true)) {
+                val extGroup = line.substringAfter(':').trim()
+                if (extGroup.isNotEmpty() && pendingGroup.isBlank()) {
+                    pendingGroup = extGroup
+                }
+            } else if (line.startsWith("#EXTVLCOPT:", ignoreCase = true)) {
+                applyVlcOpt(line, pendingHeaders)
+            } else if (line.startsWith("#")) {
+                continue
+            } else if (isSupportedStreamUrl(line)) {
+                emitted++
+                onItem(
+                    buildM3uItem(
                         subscriptionId = subscriptionId,
-                        title = title,
-                        streamUrl = line,
-                        logoUrl = pendingLogo,
-                        category = pendingGroup.ifBlank { sectionTag },
-                        sectionTag = sectionTag,
-                        languageTag = langTag,
-                        mediaType = mediaType,
-                        year = year,
-                        subtitleUrl = pendingSubtitle,
-                        allowsDownload = allowsDownload,
-                        httpHeaders = if (pendingHeaders.isEmpty()) emptyMap() else pendingHeaders.toMap()
+                        index = emitted,
+                        line = line,
+                        pendingTitle = pendingTitle,
+                        pendingLogo = pendingLogo,
+                        pendingGroup = pendingGroup,
+                        pendingId = pendingId,
+                        pendingSubtitle = pendingSubtitle,
+                        pendingHeaders = pendingHeaders
                     )
                 )
                 pendingTitle = null
@@ -124,7 +193,68 @@ object M3uParser {
                 pendingHeaders.clear()
             }
         }
-        return result
+    }
+
+    private fun isSupportedStreamUrl(line: String): Boolean =
+        line.startsWith("http://", true) ||
+            line.startsWith("https://", true) ||
+            line.startsWith("rtmp://", true) ||
+            line.startsWith("rtsp://", true)
+
+    private fun applyVlcOpt(line: String, pendingHeaders: MutableMap<String, String>) {
+        val opt = line.substringAfter(':').trim()
+        when {
+            opt.startsWith("http-user-agent=", ignoreCase = true) -> {
+                val ua = opt.substringAfter('=').trim()
+                if (ua.isNotEmpty()) pendingHeaders["User-Agent"] = ua
+            }
+            opt.startsWith("http-referrer=", ignoreCase = true) ||
+                opt.startsWith("http-referer=", ignoreCase = true) -> {
+                val ref = opt.substringAfter('=').trim()
+                if (ref.isNotEmpty()) pendingHeaders["Referer"] = ref
+            }
+            opt.startsWith("http-origin=", ignoreCase = true) -> {
+                val origin = opt.substringAfter('=').trim()
+                if (origin.isNotEmpty()) pendingHeaders["Origin"] = origin
+            }
+        }
+    }
+
+    private fun buildM3uItem(
+        subscriptionId: Long,
+        index: Int,
+        line: String,
+        pendingTitle: String?,
+        pendingLogo: String,
+        pendingGroup: String,
+        pendingId: String,
+        pendingSubtitle: String?,
+        pendingHeaders: Map<String, String>
+    ): MediaItemUi {
+        val title = pendingTitle?.takeIf { it.isNotBlank() }
+            ?: line.substringAfterLast('/').substringBefore('?').ifBlank { "Stream $index" }
+        val mediaType = inferMediaType(line, pendingGroup, title)
+        val sectionTag = inferSectionTag(pendingGroup, title, mediaType)
+        val langTag = inferLanguageTag(pendingGroup, title)
+        val year = YEAR_REGEX.find(title)?.groupValues?.get(1)?.toIntOrNull()
+        val stableId = stableId(subscriptionId, pendingId.ifBlank { "$title|$line" })
+        val allowsDownload = mediaType != MediaType.LIVE &&
+            (line.contains(".mp4", true) || line.contains(".mkv", true))
+        return MediaItemUi(
+            id = stableId,
+            subscriptionId = subscriptionId,
+            title = title,
+            streamUrl = line,
+            logoUrl = pendingLogo,
+            category = pendingGroup.ifBlank { sectionTag },
+            sectionTag = sectionTag,
+            languageTag = langTag,
+            mediaType = mediaType,
+            year = year,
+            subtitleUrl = pendingSubtitle,
+            allowsDownload = allowsDownload,
+            httpHeaders = if (pendingHeaders.isEmpty()) emptyMap() else pendingHeaders.toMap()
+        )
     }
 
     fun inferMediaType(url: String, group: String, title: String): MediaType {

@@ -163,7 +163,7 @@ class MainViewModel(
     private val _kidsCategory = MutableStateFlow(KidsCategory.ALL)
     val kidsCategory: StateFlow<KidsCategory> = _kidsCategory.asStateFlow()
 
-    private val _kidsFilterMode = MutableStateFlow(KidsFilterMode.ALL)
+    private val _kidsFilterMode = MutableStateFlow(KidsFilterMode.PLAYABLE_ONLY)
     val kidsFilterMode: StateFlow<KidsFilterMode> = _kidsFilterMode.asStateFlow()
 
     private val _kidsSearchQuery = MutableStateFlow("")
@@ -220,25 +220,23 @@ class MainViewModel(
             syncPrivateVault(silent = true)
         }
 
+        // Always run a fast, non-blocking OTA check on every app launch.
+        // Never freezes TV D-pad or pops up if already up to date.
+        viewModelScope.launch {
+            container.updateCoordinator.checkAndDownloadIfAvailable(
+                manual = false,
+                reason = "startup",
+                autoStartDownload = false
+            )
+            container.updateCoordinator.syncRemoteConfig(manual = false)
+        }
+
         // Observe auto-update preference (ON by default) and keep JobScheduler + network callback in sync
         viewModelScope.launch {
-            var didInitialCheck = false
             container.settingsStore.settingsFlow
                 .map { it.autoUpdateEnabled }
                 .collect { enabled ->
                     container.updateCoordinator.setAutoUpdateEnabled(enabled)
-                    if (enabled && !didInitialCheck) {
-                        didInitialCheck = true
-                        launch {
-                            container.updateCoordinator.checkAndDownloadIfAvailable(
-                                manual = false,
-                                reason = "startup"
-                            )
-                        }
-                        launch {
-                            container.updateCoordinator.syncRemoteConfig(manual = false)
-                        }
-                    }
                 }
         }
     }
@@ -345,18 +343,18 @@ class MainViewModel(
         .flatMapLatest { id -> container.mediaRepository.observeHistory(id, 20) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val searchResults: StateFlow<List<MediaItemUi>> = combine(activeSubId, _searchFilters) { id, filters ->
+    val searchResults: Flow<PagingData<MediaItemUi>> = combine(activeSubId, _searchFilters) { id, filters ->
         id to filters
     }.flatMapLatest { (id, filters) ->
-        if (id == null) flowOf(emptyList())
-        else container.mediaRepository.search(
+        if (id == null) flowOf(PagingData.empty())
+        else container.mediaRepository.pagedSearch(
             id,
             filters.query,
             filters.langFilter,
             filters.sectionFilter,
             filters.yearFilter
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.cachedIn(viewModelScope)
 
     val pagedSectionItems: Flow<PagingData<MediaItemUi>> = combine(activeSubId, _currentSection) { id, sec ->
         id to sec
@@ -451,8 +449,27 @@ class MainViewModel(
         val queue = _playQueue.value
         val nextIndex = _playerQueueIndex.value + delta
         if (nextIndex !in queue.indices) return
+        val nextItem = queue[nextIndex]
         _playerQueueIndex.value = nextIndex
-        _activePlayerItem.value = queue[nextIndex]
+        _activePlayerItem.value = nextItem
+
+        // Seamlessly re-center the sliding window when zapping near the edges of large catalogs (8,000+)
+        val nearStart = delta < 0 && nextIndex < 20
+        val nearEnd = delta > 0 && nextIndex > queue.lastIndex - 20
+        if ((nearStart || nearEnd) && queue.size >= 400) {
+            val sectionSnapshot = _currentSection.value
+            queueLoadJob?.cancel()
+            queueLoadJob = viewModelScope.launch {
+                val recentered = withContext(Dispatchers.IO) {
+                    runCatching {
+                        container.mediaRepository.queueForItem(nextItem.subscriptionId, nextItem, sectionSnapshot)
+                    }.getOrDefault(emptyList())
+                }
+                if (_activePlayerItem.value?.id == nextItem.id && recentered.isNotEmpty()) {
+                    applyPlayQueue(recentered, nextItem.id)
+                }
+            }
+        }
     }
 
     private fun applyPlayQueue(queue: List<MediaItemUi>, currentId: String) {
@@ -652,9 +669,11 @@ class MainViewModel(
                     _isVerifying.value = false
                     _statusBanner.value = "${syncResult.error.title} ${syncResult.error.suggestion}"
                 } else {
-                    val partialNote = syncResult.error?.let {
-                        " (Partial sync: ${it.code} — ${it.title})"
-                    }.orEmpty()
+                    val partialNote = when {
+                        syncResult.error != null -> " (Partial sync: ${syncResult.error.code} — ${syncResult.error.title})"
+                        !syncResult.completedAllPages -> " (Partial sync: provider stopped before completing all pages.)"
+                        else -> ""
+                    }
                     val completed = res.copy(
                         syncedLiveCount = syncResult.liveCount,
                         syncedMovieCount = syncResult.movieCount,
@@ -1028,7 +1047,15 @@ class MainViewModel(
     }
 
     fun checkForUpdates() = viewModelScope.launch {
-        container.updateCoordinator.checkAndDownloadIfAvailable(manual = true, reason = "manual")
+        container.updateCoordinator.checkAndDownloadIfAvailable(
+            manual = true,
+            reason = "manual",
+            autoStartDownload = false
+        )
+    }
+
+    fun startPendingUpdateDownload() = viewModelScope.launch {
+        container.updateCoordinator.startPendingUpdateDownload()
     }
 
     fun retryUpdateDownload() = viewModelScope.launch {
@@ -1037,6 +1064,10 @@ class MainViewModel(
 
     fun installReadyUpdate() {
         container.updateCoordinator.installReadyUpdate(_currentSection.value.route)
+    }
+
+    fun dismissUpdateDialog() {
+        container.updateCoordinator.dismissUpdateDialog()
     }
 
     fun dismissUpdateBanner() {

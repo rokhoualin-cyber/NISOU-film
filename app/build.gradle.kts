@@ -25,15 +25,21 @@ android {
     if (envFile.exists()) {
       envFile.inputStream().use { envProps.load(it) }
     }
-    val rawBuiltInIptvUrl = (
-      envProps.getProperty("BUILTIN_IPTV_URL")
-        ?: System.getenv("BUILTIN_IPTV_URL")
-        ?: ""
-      ).trim().trim('"', '\'')
-    val escapedBuiltInIptvUrl = rawBuiltInIptvUrl
-      .replace("\\", "\\\\")
-      .replace("\"", "\\\"")
-    buildConfigField("String", "BUILTIN_IPTV_URL", "\"$escapedBuiltInIptvUrl\"")
+    fun readEnvSecret(key: String): String {
+      return (envProps.getProperty(key) ?: System.getenv(key) ?: "")
+        .trim()
+        .trim('"', '\'')
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+    }
+    val builtInLegacy = readEnvSecret("BUILTIN_IPTV_URL")
+    val builtIn1 = readEnvSecret("BUILTIN_IPTV_URL_1").ifBlank { builtInLegacy }
+    val builtIn2 = readEnvSecret("BUILTIN_IPTV_URL_2")
+    val builtIn3 = readEnvSecret("BUILTIN_IPTV_URL_3")
+    buildConfigField("String", "BUILTIN_IPTV_URL", "\"$builtInLegacy\"")
+    buildConfigField("String", "BUILTIN_IPTV_URL_1", "\"$builtIn1\"")
+    buildConfigField("String", "BUILTIN_IPTV_URL_2", "\"$builtIn2\"")
+    buildConfigField("String", "BUILTIN_IPTV_URL_3", "\"$builtIn3\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -91,6 +97,9 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("BUILTIN_IPTV_URL")
+  ignoreList.add("BUILTIN_IPTV_URL_1")
+  ignoreList.add("BUILTIN_IPTV_URL_2")
+  ignoreList.add("BUILTIN_IPTV_URL_3")
 }
 
 // Some unused dependencies are commented out below instead of being removed.

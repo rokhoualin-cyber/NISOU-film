@@ -703,7 +703,7 @@ private fun KidsChannelGridCard(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = card.displayName,
                     style = MaterialTheme.typography.titleSmall,
@@ -712,15 +712,27 @@ private fun KidsChannelGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subLine = card.epgCurrent?.takeIf { it.isNotBlank() }
-                    ?: "${stringResource(card.primaryCategory.labelRes)} · ${card.region}"
-                Text(
-                    text = subLine,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val subLine = card.epgCurrent?.takeIf { it.isNotBlank() }
+                        ?: "${stringResource(card.primaryCategory.labelRes)} · ${card.region}"
+                    Text(
+                        text = subLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KidsPillBadge(
+                        text = stringResource(card.ageGroup.labelRes),
+                        bg = Color(0x33FBBF24),
+                        fg = GoldBright
+                    )
+                }
             }
         }
     }
