@@ -314,7 +314,9 @@ fun NisouAppRoot(
                     onRefreshSection = { viewModel.syncSectionOnDemand(sec) },
                     onGoToSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) },
                     onPlay = { item -> viewModel.openFromCatalog(item, sec) },
-                    onToggleFavorite = viewModel::toggleFavorite
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onEditItem = viewModel::updateCatalogItem,
+                    onDeleteItem = viewModel::deleteCatalogItem
                 )
             }
         }
