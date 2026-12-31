@@ -268,16 +268,22 @@ class ComprehensiveFixTest {
         val testSources = listOf(
             BuiltInSourceSpec("Noor TV Mine 4K", "https://slot1.example.com/get.php", ProtocolType.M3U8),
             BuiltInSourceSpec("Falcon VIP", "https://slot2.example.com/get.php", ProtocolType.M3U8),
-            BuiltInSourceSpec("Koko Premium 4K", "https://slot3.example.com/get.php", ProtocolType.M3U8)
+            BuiltInSourceSpec("Koko Premium 4K", "https://slot3.example.com/get.php", ProtocolType.M3U8),
+            BuiltInSourceSpec(
+                "SilverVPN MAG",
+                "https://silvervpn.example.com/c/",
+                ProtocolType.STALKER,
+                macAddress = "00:11:22:33:44:55"
+            )
         )
         val seeder = DefaultSubscriptionSeeder(dao, repo, testSources)
         val firstRun = seeder.seed()
         val secondRun = seeder.seed()
 
-        assertEquals(3, firstRun.size)
+        assertEquals(4, firstRun.size)
         assertEquals(firstRun, secondRun)
         val all = dao.getAllOnce()
-        assertEquals(4, all.size) // 1 user + 3 built-in
+        assertEquals(5, all.size) // 1 user + 4 built-in
         assertEquals(userId, dao.getActive()?.id) // Existing active sub preserved
         val builtInNames = all.filter { BuiltInSubscription.isMarkerName(it.name) }
             .map { it.name.removeSuffix(" •") }
