@@ -12,7 +12,7 @@ internal class DefaultSubscriptionSeeder(
     private val dao: SubscriptionDao,
     private val repository: SubscriptionRepository
 ) {
-    suspend fun seed() {
+    suspend fun seed(): List<Long> {
         val defaults = listOf(
             Triple(
                 "Falcon VIP",
@@ -31,6 +31,7 @@ internal class DefaultSubscriptionSeeder(
             )
         )
 
+        val seededIds = mutableListOf<Long>()
         defaults.forEach { (name, url, type) ->
             if (dao.getByName(name) == null) {
                 repository.addOrUpdateSubscription(
@@ -43,6 +44,8 @@ internal class DefaultSubscriptionSeeder(
                     makeActive = false
                 )
             }
+            dao.getByName(name)?.id?.let(seededIds::add)
         }
+        return seededIds
     }
 }
