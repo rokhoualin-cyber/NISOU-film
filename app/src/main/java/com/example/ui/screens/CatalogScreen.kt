@@ -83,7 +83,9 @@ fun CatalogScreen(
     onRefreshSection: () -> Unit,
     onGoToSubscriptions: () -> Unit,
     onPlay: (MediaItemUi) -> Unit,
-    onToggleFavorite: (MediaItemUi) -> Unit
+    onToggleFavorite: (MediaItemUi) -> Unit,
+    onEditItem: (MediaItemUi, String, String) -> Unit,
+    onDeleteItem: (MediaItemUi) -> Unit
 ) {
     val (headerArt, accent) = sectionVisualSpec(section)
     val previewPainter = if (LocalInspectionMode.current) painterResource(headerArt) else null
@@ -212,6 +214,8 @@ fun CatalogScreen(
                             onRefresh = onRefreshSection,
                             onOpenPlayer = onPlay,
                             onToggleFavorite = onToggleFavorite,
+                            onEditItem = onEditItem,
+                            onDeleteItem = onDeleteItem,
                             modifier = Modifier
                                 .weight(1.32f)
                                 .fillMaxHeight()
@@ -282,6 +286,8 @@ fun CatalogScreen(
                                 onPreviewOrPlay = handleItemTap,
                                 onDirectPlay = onPlay,
                                 onToggleFavorite = onToggleFavorite,
+                                onEditItem = onEditItem,
+                                onDeleteItem = onDeleteItem,
                                 modifier = Modifier
                                     .weight(1.22f)
                                     .fillMaxHeight()
