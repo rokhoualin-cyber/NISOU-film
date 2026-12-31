@@ -409,22 +409,15 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 com.example.core.security.RedactedLogger.logHttpEvent("XTREAM", url, resp.code)
                 val body = resp.body ?: return null to IptvError.EmptyResponse()
                 val text = if (maxJsonArrayItems != null) {
-                    // Moshi's streaming reader stops after the requested number of objects.
-                    // This is important because some Xtream panels ignore limit parameters and
-                    // otherwise send their entire 8k+ live-channel catalog for a 3-item probe.
-                    val reader = com.squareup.moshi.JsonReader.of(body.source())
-                    reader.isLenient = true
-                    val sample = JSONArray()
-                    reader.beginArray()
-                    while (reader.hasNext() && sample.length() < maxJsonArrayItems.coerceIn(1, 3)) {
-                        sample.put(reader.readJsonValue())
-                    }
-                    reader.close()
-                    sample.toString()
+                    // Read only the requested number of top-level array objects. Some Xtream
+                    // panels ignore limit parameters and otherwise stream their entire 8k+
+                    // live-channel catalog for a 3-item probe, so stop reading the moment we
+                    // have enough complete objects (without buffering or parsing the rest).
+                    extractJsonArraySample(body.source(), maxJsonArrayItems)
                 } else {
                     body.string()
                 }
-                if (text.isBlank()) null to IptvError.EmptyResponse()
+                if (text.isNullOrBlank()) null to IptvError.EmptyResponse()
                 else text to null
             }
         } catch (t: Throwable) {
@@ -433,6 +426,83 @@ class XtreamClient(private val httpClient: OkHttpClient) {
     }
 
     companion object {
+        /**
+         * Returns a JSON array containing at most [maxItems] complete top-level objects from
+         * the start of a JSON array read from [source]. Stops reading as soon as enough complete
+         * objects are collected, ignoring any remaining (possibly huge) provider payload.
+         * Returns null when the payload is not a JSON array or contains no complete object.
+         */
+        internal fun extractJsonArraySample(
+            source: okio.BufferedSource,
+            maxItems: Int = 3,
+            maxBytes: Int = 256 * 1024
+        ): String? {
+            val limit = maxItems.coerceIn(1, 10)
+            val items = StringBuilder()
+            val current = java.io.ByteArrayOutputStream()
+            var count = 0
+            var bytesRead = 0
+            var sawArrayStart = false
+            var inItem = false
+            var inString = false
+            var escaping = false
+            var depth = 0
+            try {
+                while (bytesRead < maxBytes && !source.exhausted()) {
+                    val b = source.readByte().toInt() and 0xFF
+                    bytesRead++
+                    if (!sawArrayStart) {
+                        when (b) {
+                            '['.code -> sawArrayStart = true
+                            ' '.code, '\n'.code, '\r'.code, '\t'.code, 0xEF, 0xBB, 0xBF -> Unit
+                            else -> return null
+                        }
+                        continue
+                    }
+                    if (!inItem) {
+                        when (b) {
+                            ' '.code, '\n'.code, '\r'.code, '\t'.code, ','.code -> continue
+                            ']'.code -> break
+                            '{'.code -> {
+                                inItem = true
+                                inString = false
+                                escaping = false
+                                depth = 0
+                                current.reset()
+                            }
+                            else -> return null
+                        }
+                    }
+                    current.write(b)
+                    if (inString) {
+                        when {
+                            escaping -> escaping = false
+                            b == '\\'.code -> escaping = true
+                            b == '"'.code -> inString = false
+                        }
+                    } else {
+                        when (b) {
+                            '"'.code -> inString = true
+                            '{'.code, '['.code -> depth++
+                            '}'.code, ']'.code -> {
+                                depth--
+                                if (depth <= 0) {
+                                    if (items.isNotEmpty()) items.append(',')
+                                    items.append(String(current.toByteArray(), Charsets.UTF_8))
+                                    count++
+                                    inItem = false
+                                    if (count >= limit) break
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: java.io.EOFException) {
+                // Ignore a partial trailing object.
+            }
+            return if (count == 0) null else "[$items]"
+        }
+
         /**
          * Builds Xtream stream URLs with credentials encoded as single path segments.
          * This preserves credentials containing reserved characters such as /, ?, #, + or %.
@@ -460,8 +530,8 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 .toString()
         }
 
-        private val SERIES_ID_REGEX = Regex("""/series/[^/]+/[^/]+/(\d+)(?:\.[a-zA-Z0-9]+)?$""")
-        private val MOVIE_ID_REGEX = Regex("""/movie/[^/]+/[^/]+/(\d+)(?:\.[a-zA-Z0-9]+)?$""")
+        private val SERIES_ID_REGEX = Regex("""/series/[^/?#]+/[^/?#]+/(\d+)(?:\.[a-zA-Z0-9]+)?(?:[?#].*)?$""")
+        private val MOVIE_ID_REGEX = Regex("""/movie/[^/?#]+/[^/?#]+/(\d+)(?:\.[a-zA-Z0-9]+)?(?:[?#].*)?$""")
 
         fun extractSeriesIdFromUrl(streamUrl: String): String? {
             return SERIES_ID_REGEX.find(streamUrl)?.groupValues?.getOrNull(1)

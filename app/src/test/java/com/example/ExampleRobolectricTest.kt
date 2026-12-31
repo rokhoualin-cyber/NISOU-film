@@ -285,6 +285,56 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun vodInfoJson_parsesXtreamMovieMetadataAndRuntime() {
+        val json = """
+            {
+              "info": {
+                "plot": "A lone pilot crosses a storm to save her crew.",
+                "genre": "Sci-Fi, Drama",
+                "cast": "Nora Vale, Idris Kade",
+                "releasedate": "2024-05-17",
+                "duration": "2h 5m",
+                "rating": "7.8",
+                "movie_image": "https://cdn.example/poster.jpg"
+              },
+              "movie_data": { "name": "Storm Runner" }
+            }
+        """.trimIndent()
+        val info = com.example.core.network.XtreamClient.parseVodInfoJson(
+            fallbackTitle = "Fallback Title",
+            fallbackYear = 2019,
+            rawJson = json
+        )
+        org.junit.Assert.assertNotNull(info)
+        assertEquals("Storm Runner", info!!.title)
+        assertEquals("A lone pilot crosses a storm to save her crew.", info.plot)
+        assertEquals("Sci-Fi, Drama", info.genre)
+        assertEquals("Nora Vale, Idris Kade", info.cast)
+        assertEquals(2024, info.year)
+        assertEquals(7_500_000L, info.durationMs)
+        assertEquals("7.8", info.rating)
+        assertEquals("https://cdn.example/poster.jpg", info.posterUrl)
+    }
+
+    @Test
+    fun vodInfoJson_fallsBackToCatalogYearAndHandlesOddPayloads() {
+        val json = """{"info":{"description":"Only a description","duration":"112 mins"},"movie_data":{"name":"Old Film"}}"""
+        val info = com.example.core.network.XtreamClient.parseVodInfoJson("Old Film", 1999, json)
+        org.junit.Assert.assertNotNull(info)
+        assertEquals("Only a description", info!!.plot)
+        assertEquals(1999, info.year)
+        assertEquals(112 * 60_000L, info.durationMs)
+        val compact = com.example.core.network.XtreamClient.parseVodInfoJson("Compact", null, """{"info":{"duration":"1h30m"}}""")
+        org.junit.Assert.assertNotNull(compact)
+        assertEquals(90 * 60_000L, compact!!.durationMs)
+        val words = com.example.core.network.XtreamClient.parseVodInfoJson("Words", null, """{"info":{"duration":"1 hour 5 minutes"}}""")
+        org.junit.Assert.assertNotNull(words)
+        assertEquals(65 * 60_000L, words!!.durationMs)
+        assertNull(com.example.core.network.XtreamClient.parseVodInfoJson("x", null, "{}"))
+        assertNull(com.example.core.network.XtreamClient.parseVodInfoJson("x", null, "not json"))
+    }
+
+    @Test
     fun m3uGetPhp_verifiesAndSyncsViaPlayerApiWithoutMutatingUrl() = runTest {
         val getPhpHits = java.util.concurrent.atomic.AtomicInteger(0)
         val playerApiHits = java.util.concurrent.atomic.AtomicInteger(0)

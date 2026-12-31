@@ -725,56 +725,6 @@ class NisouCoreUnitTest {
     }
 
     @Test
-    fun vodInfoJson_parsesXtreamMovieMetadataAndRuntime() {
-        val json = """
-            {
-              "info": {
-                "plot": "A lone pilot crosses a storm to save her crew.",
-                "genre": "Sci-Fi, Drama",
-                "cast": "Nora Vale, Idris Kade",
-                "releasedate": "2024-05-17",
-                "duration": "2h 5m",
-                "rating": "7.8",
-                "movie_image": "https://cdn.example/poster.jpg"
-              },
-              "movie_data": { "name": "Storm Runner" }
-            }
-        """.trimIndent()
-        val info = XtreamClient.parseVodInfoJson(
-            fallbackTitle = "Fallback Title",
-            fallbackYear = 2019,
-            rawJson = json
-        )
-        assertNotNull(info)
-        assertEquals("Storm Runner", info!!.title)
-        assertEquals("A lone pilot crosses a storm to save her crew.", info.plot)
-        assertEquals("Sci-Fi, Drama", info.genre)
-        assertEquals("Nora Vale, Idris Kade", info.cast)
-        assertEquals(2024, info.year)
-        assertEquals(7_500_000L, info.durationMs)
-        assertEquals("7.8", info.rating)
-        assertEquals("https://cdn.example/poster.jpg", info.posterUrl)
-    }
-
-    @Test
-    fun vodInfoJson_fallsBackToCatalogYearAndHandlesOddPayloads() {
-        val json = """{"info":{"description":"Only a description","duration":"112 mins"},"movie_data":{"name":"Old Film"}}"""
-        val info = XtreamClient.parseVodInfoJson("Old Film", 1999, json)
-        assertNotNull(info)
-        assertEquals("Only a description", info!!.plot)
-        assertEquals(1999, info.year)
-        assertEquals(112 * 60_000L, info.durationMs)
-        val compact = XtreamClient.parseVodInfoJson("Compact", null, """{"info":{"duration":"1h30m"}}""")
-        assertNotNull(compact)
-        assertEquals(90 * 60_000L, compact!!.durationMs)
-        val words = XtreamClient.parseVodInfoJson("Words", null, """{"info":{"duration":"1 hour 5 minutes"}}""")
-        assertNotNull(words)
-        assertEquals(65 * 60_000L, words!!.durationMs)
-        assertNull(XtreamClient.parseVodInfoJson("x", null, "{}"))
-        assertNull(XtreamClient.parseVodInfoJson("x", null, "not json"))
-    }
-
-    @Test
     fun extractMovieIdFromUrl_onlyMatchesXtreamMovieUrls() {
         assertEquals(
             "98765",
@@ -787,6 +737,21 @@ class NisouCoreUnitTest {
         assertNull(XtreamClient.extractMovieIdFromUrl("http://panel.test:8080/live/alice/secret/123.ts"))
         assertNull(XtreamClient.extractMovieIdFromUrl("http://panel.test:8080/series/alice/secret/55.mp4"))
         assertNull(XtreamClient.extractMovieIdFromUrl("https://cdn.example/movie/file.mp4"))
+    }
+
+    @Test
+    fun extractJsonArraySample_readsOnlyRequestedItemsWithStringsAndNesting() {
+        val raw = "[ {\"stream_id\":1,\"name\":\"A, } \\\" [ still\"}, " +
+            "{\"stream_id\":2,\"tags\":[\"x\",\"y\"]}, {\"stream_id\":3}, {\"stream_id\":4} ]"
+        val expected = "[{\"stream_id\":1,\"name\":\"A, } \\\" [ still\"}," +
+            "{\"stream_id\":2,\"tags\":[\"x\",\"y\"]},{\"stream_id\":3}]"
+        assertEquals(
+            expected,
+            XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8(raw), maxItems = 3)
+        )
+        assertNull(XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8("[]"), maxItems = 3))
+        assertNull(XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8("{\"user_info\":{}}"), maxItems = 3))
+        assertNull(XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8("[{\"stream_id\":1"), maxItems = 3))
     }
 
     @Test
