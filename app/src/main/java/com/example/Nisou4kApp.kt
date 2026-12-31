@@ -11,6 +11,10 @@ import com.example.core.data.MediaRepository
 import com.example.core.data.SettingsStore
 import com.example.core.data.SubscriptionDatabaseManager
 import com.example.core.data.SubscriptionRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class AppContainer(application: Application) {
     val settingsStore = SettingsStore(application)
@@ -35,12 +39,22 @@ class AppContainer(application: Application) {
 }
 
 class Nisou4kApp : Application(), ImageLoaderFactory {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Seed the three owner-configured subscriptions once, without replacing user entries.
+        appScope.launch {
+            runCatching {
+                DefaultSubscriptionSeeder(
+                    dao = container.masterDatabase.subscriptionDao(),
+                    repository = container.subscriptionRepository
+                ).seed()
+            }
+        }
     }
 
     /**
