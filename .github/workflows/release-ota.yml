@@ -55,7 +55,7 @@ jobs:
             if [ -z "${!name}" ]; then missing+=("$name"); fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf '::error::Missing required GitHub Actions secrets: %s\\n' "${missing[*]}"
+            printf '::error::Missing required GitHub Actions secrets: %s\n' "${missing[*]}"
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
@@ -77,12 +77,12 @@ jobs:
             if [ -z "${!name}" ]; then missing+=("$name"); fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf '::warning::Built-in sources not configured (names only): %s\\n' "${missing[*]}"
+            printf '::warning::Built-in sources not configured (names only): %s\n' "${missing[*]}"
           fi
           {
-            [ -n "$BUILTIN_IPTV_URL_1" ] && printf 'BUILTIN_IPTV_URL_1=%s\\n' "$BUILTIN_IPTV_URL_1" || true
-            [ -n "$BUILTIN_IPTV_URL_2" ] && printf 'BUILTIN_IPTV_URL_2=%s\\n' "$BUILTIN_IPTV_URL_2" || true
-            [ -n "$BUILTIN_IPTV_URL_3" ] && printf 'BUILTIN_IPTV_URL_3=%s\\n' "$BUILTIN_IPTV_URL_3" || true
+            [ -n "$BUILTIN_IPTV_URL_1" ] && printf 'BUILTIN_IPTV_URL_1=%s\n' "$BUILTIN_IPTV_URL_1" || true
+            [ -n "$BUILTIN_IPTV_URL_2" ] && printf 'BUILTIN_IPTV_URL_2=%s\n' "$BUILTIN_IPTV_URL_2" || true
+            [ -n "$BUILTIN_IPTV_URL_3" ] && printf 'BUILTIN_IPTV_URL_3=%s\n' "$BUILTIN_IPTV_URL_3" || true
           } > .env
 
       - name: Build signed release APK
