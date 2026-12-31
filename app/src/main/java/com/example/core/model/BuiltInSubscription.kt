@@ -40,7 +40,7 @@ object BuiltInSubscription {
      */
     fun normalizeConfiguredUrl(raw: String): String {
         val clean = raw.trim().trim('"', '\'')
-        if (clean.isEmpty()) return ""
+        if (clean.isEmpty() || clean.equals("DISABLED", ignoreCase = true)) return ""
         if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
             return clean
         }
