@@ -232,8 +232,12 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             ?.build()?.toString()
             ?: return emptyList<MediaItemUi>() to IptvError.InvalidUrl("Invalid Xtream endpoint")
 
+        // Providers can return tens of thousands of rows (some panels send 40MB+ for series).
+        // Stop reading once we have enough complete objects for the import cap so the whole
+        // payload never has to be buffered/parsed in memory on a phone.
+        val syncCap = 8000
         val (body, err) = NisouHttpClient.withBoundedRetry(maxRetries = 1) {
-            executeGet(url)
+            executeGet(url, maxJsonArrayItems = syncCap, maxBytes = 64 * 1024 * 1024)
         }
         if (err != null) return emptyList<MediaItemUi>() to err
         if (body.isNullOrBlank()) return emptyList<MediaItemUi>() to IptvError.EmptyResponse()
@@ -245,7 +249,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                 } else null
             )
 
-        val cap = minOf(arr.length(), 8000)
+        val cap = minOf(arr.length(), syncCap)
         val items = ArrayList<MediaItemUi>(cap)
         for (i in 0 until cap) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -387,7 +391,8 @@ class XtreamClient(private val httpClient: OkHttpClient) {
 
     private fun executeGet(
         url: String,
-        maxJsonArrayItems: Int? = null
+        maxJsonArrayItems: Int? = null,
+        maxBytes: Int = 256 * 1024
     ): Pair<String?, IptvError?> {
         return try {
             val request = Request.Builder()
@@ -413,7 +418,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
                     // panels ignore limit parameters and otherwise stream their entire 8k+
                     // live-channel catalog for a 3-item probe, so stop reading the moment we
                     // have enough complete objects (without buffering or parsing the rest).
-                    extractJsonArraySample(body.source(), maxJsonArrayItems)
+                    extractJsonArraySample(body.source(), maxJsonArrayItems, maxBytes)
                 } else {
                     body.string()
                 }
@@ -437,7 +442,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             maxItems: Int = 3,
             maxBytes: Int = 256 * 1024
         ): String? {
-            val limit = maxItems.coerceIn(1, 10)
+            val limit = maxItems.coerceIn(1, 10_000)
             val items = StringBuilder()
             val current = java.io.ByteArrayOutputStream()
             var count = 0

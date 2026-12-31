@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.core.model.AppSection
+import com.example.core.model.BuiltInSubscription
 import com.example.core.model.IptvError
 import com.example.core.model.MediaType
 import com.example.core.model.ProtocolType
@@ -752,6 +753,52 @@ class NisouCoreUnitTest {
         assertNull(XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8("[]"), maxItems = 3))
         assertNull(XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8("{\"user_info\":{}}"), maxItems = 3))
         assertNull(XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8("[{\"stream_id\":1"), maxItems = 3))
+    }
+
+    @Test
+    fun builtInSubscription_markersAndUrlNormalization() {
+        assertTrue(BuiltInSubscription.isMarkerName("NISOU4K •"))
+        assertTrue(BuiltInSubscription.isMarkerName("NISOU4K-BUILTIN:legacy"))
+        assertFalse(BuiltInSubscription.isMarkerName("NISOU4K"))
+        assertFalse(BuiltInSubscription.isMarkerName("My Family IPTV"))
+        assertEquals(
+            "http://panel.example:80/get.php?username=u&password=p&type=m3u_plus",
+            BuiltInSubscription.normalizeConfiguredUrl(" panel.example:80/get.php?username=u&password=p&type=m3u_plus ")
+        )
+        assertEquals(
+            "https://panel.example/get.php",
+            BuiltInSubscription.normalizeConfiguredUrl(" \"https://panel.example/get.php\" ")
+        )
+        assertEquals("", BuiltInSubscription.normalizeConfiguredUrl("   "))
+    }
+
+    @Test
+    fun builtInSubscription_displayNameHidesInternalMarker() {
+        fun summary(name: String) = com.example.core.model.SubscriptionSummary(
+            id = 1L,
+            name = name,
+            type = ProtocolType.M3U,
+            redactedHost = "hidden.example",
+            serverUrl = "http://hidden.example/get.php",
+            username = "",
+            password = "",
+            macAddress = "",
+            isActive = true,
+            status = com.example.core.model.SubscriptionStatus.CONNECTED,
+            lastUpdatedEpochMs = 0L
+        )
+        assertEquals("NISOU4K", BuiltInSubscription.displayName(summary("NISOU4K •")))
+        assertEquals("My IPTV", BuiltInSubscription.displayName(summary("My IPTV")))
+    }
+
+    @Test
+    fun extractJsonArraySample_respectsRaisedSyncCap() {
+        val raw = (1..12).joinToString(prefix = "[", postfix = "]") { "{\"stream_id\":$it}" }
+        val result = XtreamClient.extractJsonArraySample(okio.Buffer().writeUtf8(raw), maxItems = 8)
+        assertNotNull(result)
+        assertEquals(8, Regex("\"stream_id\"").findAll(result!!).count())
+        assertTrue(result.startsWith("[{\"stream_id\":1}"))
+        assertFalse(result.contains("\"stream_id\":9"))
     }
 
     @Test

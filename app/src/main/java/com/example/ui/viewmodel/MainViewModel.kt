@@ -10,6 +10,7 @@ import com.example.BuildConfig
 import com.example.core.model.AppLanguage
 import com.example.core.model.AppSection
 import com.example.core.model.BackdropStyle
+import com.example.core.model.BuiltInSubscription
 import com.example.core.model.DnsCheckStatus
 import com.example.core.model.DnsDiagnosticResult
 import com.example.core.model.DnsMode
@@ -28,8 +29,10 @@ import com.example.core.model.VoiceCommandAction
 import com.example.core.network.NisouHttpClient
 import com.example.core.network.SeriesInfoResult
 import com.example.core.voice.VoiceCommandParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -157,6 +160,55 @@ class MainViewModel(
                     }
                 }
         }
+
+        // Optional build-time source: provision silently on launch and refresh the catalog
+        // automatically so live channels, movies and series appear without any setup screen.
+        bootstrapBuiltInSubscription()
+    }
+
+    private var builtInBootstrapJob: Job? = null
+
+    private fun bootstrapBuiltInSubscription() {
+        val configuredUrl = runCatching {
+            BuiltInSubscription.normalizeConfiguredUrl(BuildConfig.BUILTIN_IPTV_URL)
+        }.getOrDefault("")
+        if (configuredUrl.isBlank() || builtInBootstrapJob?.isActive == true) return
+
+        builtInBootstrapJob = viewModelScope.launch {
+            val repo = container.subscriptionRepository
+            try {
+                val id = repo.ensureBuiltInSubscription(configuredUrl) ?: return@launch
+                val activeNow = repo.getActive()
+                // Never override a different source the user explicitly activated.
+                if (activeNow == null || !BuiltInSubscription.isBuiltIn(activeNow)) return@launch
+
+                val freshCache = activeNow.status == com.example.core.model.SubscriptionStatus.CONNECTED &&
+                    (activeNow.liveCount + activeNow.movieCount + activeNow.seriesCount) > 0 &&
+                    System.currentTimeMillis() - activeNow.lastUpdatedEpochMs in 0..BUILTIN_REFRESH_TTL_MS
+                if (freshCache) return@launch
+
+                _isSyncing.value = true
+                val settingsSnapshot = settings.value
+                val verifyResult = withContext(Dispatchers.IO) {
+                    runCatching { repo.verifySubscription(id, settingsSnapshot) }.getOrNull()
+                }
+                if (verifyResult?.error == null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { repo.syncAllCatalog(id, settingsSnapshot) }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Provider/network failures are recorded on the subscription row; never crash launch.
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    private companion object {
+        const val BUILTIN_REFRESH_TTL_MS = 12L * 60L * 60L * 1000L
     }
 
     private val activeSubId: Flow<Long?> = activeSubscription.map { it?.id }

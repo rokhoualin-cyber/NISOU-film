@@ -1,5 +1,6 @@
 package com.example.core.data
 
+import com.example.core.model.BuiltInSubscription
 import com.example.core.model.IptvError
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
@@ -18,6 +19,7 @@ import com.example.core.security.RedactedLogger
 import com.example.core.security.SubscriptionCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -43,6 +45,30 @@ class SubscriptionRepository(
     }
 
     suspend fun getActive(): SubscriptionSummary? = dao.getActive()?.toSummary()
+
+    /**
+     * Creates or refreshes the build-time subscription without touching user subscriptions
+     * or their isolated databases. It can only become active automatically when no other
+     * subscription is active yet; if the user already activated another source, that choice
+     * is preserved.
+     */
+    suspend fun ensureBuiltInSubscription(rawUrl: String): Long? = withContext(Dispatchers.IO) {
+        val url = BuiltInSubscription.normalizeConfiguredUrl(rawUrl)
+        if (url.isBlank()) return@withContext null
+        val existing = dao.observeAll().first().firstOrNull { BuiltInSubscription.isMarkerName(it.name) }
+        val active = dao.getActive()
+        val makeActive = active == null || existing?.isActive == true
+        addOrUpdateSubscription(
+            id = existing?.id ?: 0L,
+            name = "${BuiltInSubscription.NAME} •",
+            type = ProtocolType.M3U,
+            serverUrl = url,
+            username = "",
+            password = "",
+            macAddress = "",
+            makeActive = makeActive
+        )
+    }
 
     suspend fun addOrUpdateSubscription(
         id: Long = 0L,

@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.model.AppSection
+import com.example.core.model.BuiltInSubscription
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
 import com.example.core.model.SubscriptionStatus
@@ -318,7 +319,11 @@ fun HomeScreen(
                             )
                             if (activeSubscription != null) {
                                 Text(
-                                    text = "${activeSubscription.type.label} · ${activeSubscription.redactedHost}",
+                                    text = if (BuiltInSubscription.isBuiltIn(activeSubscription)) {
+                                        BuiltInSubscription.NAME
+                                    } else {
+                                        "${activeSubscription.type.label} · ${activeSubscription.redactedHost}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = SilverBright.copy(alpha = 0.9f)
                                 )
@@ -345,7 +350,11 @@ fun HomeScreen(
                             } else if (activeSubscription != null) {
                                 val totalLoaded = activeSubscription.liveCount + activeSubscription.movieCount + activeSubscription.seriesCount
                                 if (activeSubscription.status == SubscriptionStatus.ERROR && totalLoaded == 0) {
-                                    activeSubscription.lastErrorMessage ?: stringResource(R.string.sub_not_loaded)
+                                    if (BuiltInSubscription.isBuiltIn(activeSubscription)) {
+                                        stringResource(R.string.sub_not_loaded)
+                                    } else {
+                                        activeSubscription.lastErrorMessage ?: stringResource(R.string.sub_not_loaded)
+                                    }
                                 } else if (totalLoaded == 0) {
                                     stringResource(R.string.sub_not_loaded)
                                 } else {

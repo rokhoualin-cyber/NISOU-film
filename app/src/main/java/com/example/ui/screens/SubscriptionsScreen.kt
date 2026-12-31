@@ -146,6 +146,11 @@ fun SubscriptionsScreen(
     var exportQrSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var showImportQr by remember { mutableStateOf(false) }
 
+    // The built-in source is silent and managed internally: never show credential cards,
+    // diagnostics, edit, delete or QR export actions for it.
+    val userSubscriptions = subscriptions.filterNot { com.example.core.model.BuiltInSubscription.isBuiltIn(it) }
+    val hasBuiltIn = subscriptions.any { com.example.core.model.BuiltInSubscription.isBuiltIn(it) }
+
     val protocolTiles = remember {
         listOf(
             ProtocolCardSpec("Xtream Codes", "Server + User + Pass", Icons.Rounded.Dns, GoldPrimary, ProtocolType.XTREAM),
@@ -241,7 +246,7 @@ fun SubscriptionsScreen(
         }
 
         // Live 4-Step Verification Diagnostic Timeline (DNS -> Auth -> Live -> Full Catalog)
-        if (isVerifying || lastVerification != null) {
+        if (!hasBuiltIn && userSubscriptions.isNotEmpty() && (isVerifying || lastVerification != null)) {
             item {
                 val res = lastVerification
                 Surface(
@@ -320,7 +325,7 @@ fun SubscriptionsScreen(
             }
         }
 
-        if (subscriptions.isEmpty()) {
+        if (userSubscriptions.isEmpty()) {
             item {
                 EmptyStatePanel(
                     title = stringResource(R.string.empty_no_subscription_title),
@@ -335,7 +340,7 @@ fun SubscriptionsScreen(
                 )
             }
         } else {
-            items(subscriptions, key = { it.id }) { sub ->
+            items(userSubscriptions, key = { it.id }) { sub ->
                 SubscriptionCommandCard(
                     sub = sub,
                     dnsDiagnostics = dnsDiagnosticsBySub[sub.id],
@@ -359,7 +364,7 @@ fun SubscriptionsScreen(
         SubscriptionEditorDialog(
             existing = editingSub,
             initialProtocol = presetProtocol,
-            hasExistingSubscriptions = subscriptions.isNotEmpty(),
+            hasExistingSubscriptions = userSubscriptions.isNotEmpty(),
             onDismiss = { showAddDialog = false },
             onSubmit = { name, type, url, user, pass, mac, makeActive ->
                 showAddDialog = false

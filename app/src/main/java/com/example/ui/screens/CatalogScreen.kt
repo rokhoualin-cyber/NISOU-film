@@ -29,6 +29,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import com.example.R
 import com.example.core.model.AppSection
+import com.example.core.model.BuiltInSubscription
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
 import com.example.core.model.SubscriptionSummary
@@ -200,7 +201,7 @@ fun CatalogScreen(
                             section = section,
                             selectedItem = selectedItem,
                             bouquetLabel = selectedBouquetLabel,
-                            subscriptionName = activeSubscription.name,
+                            subscriptionName = BuiltInSubscription.displayName(activeSubscription),
                             accent = accent,
                             headerArt = headerArt,
                             previewPainter = previewPainter,
@@ -252,7 +253,7 @@ fun CatalogScreen(
                             section = section,
                             selectedItem = selectedItem,
                             bouquetLabel = selectedBouquetLabel,
-                            subscriptionName = activeSubscription.name,
+                            subscriptionName = BuiltInSubscription.displayName(activeSubscription),
                             accent = accent,
                             headerArt = headerArt,
                             previewPainter = previewPainter,
