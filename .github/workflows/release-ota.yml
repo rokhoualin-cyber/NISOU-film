@@ -42,39 +42,47 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Validate required signing and subscription secrets
+      - name: Validate original release signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          BUILTIN_IPTV_URL_1: ${{ secrets.BUILTIN_IPTV_URL_1 }}
-          BUILTIN_IPTV_URL_2: ${{ secrets.BUILTIN_IPTV_URL_2 }}
-          BUILTIN_IPTV_URL_3: ${{ secrets.BUILTIN_IPTV_URL_3 }}
         shell: bash
         run: |
+          set -euo pipefail
           missing=()
-          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD BUILTIN_IPTV_URL_1 BUILTIN_IPTV_URL_2 BUILTIN_IPTV_URL_3; do
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD; do
             if [ -z "${!name}" ]; then missing+=("$name"); fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf '::error::Missing required GitHub Actions secrets: %s\n' "${missing[*]}"
+            printf '::error::Missing required GitHub Actions secrets: %s\\n' "${missing[*]}"
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
           test -s my-upload-key.jks
+          keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload >/dev/null
+          echo "Original expected signing alias 'upload' is present; no replacement key was generated."
 
-      - name: Write private subscription configuration
+      - name: Write available private subscription configuration
         env:
           BUILTIN_IPTV_URL_1: ${{ secrets.BUILTIN_IPTV_URL_1 }}
           BUILTIN_IPTV_URL_2: ${{ secrets.BUILTIN_IPTV_URL_2 }}
           BUILTIN_IPTV_URL_3: ${{ secrets.BUILTIN_IPTV_URL_3 }}
         shell: bash
         run: |
+          set -euo pipefail
           umask 077
+          missing=()
+          for name in BUILTIN_IPTV_URL_1 BUILTIN_IPTV_URL_2 BUILTIN_IPTV_URL_3; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf '::warning::Built-in sources not configured (names only): %s\\n' "${missing[*]}"
+          fi
           {
-            printf 'BUILTIN_IPTV_URL_1=%s\n' "$BUILTIN_IPTV_URL_1"
-            printf 'BUILTIN_IPTV_URL_2=%s\n' "$BUILTIN_IPTV_URL_2"
-            printf 'BUILTIN_IPTV_URL_3=%s\n' "$BUILTIN_IPTV_URL_3"
+            [ -n "$BUILTIN_IPTV_URL_1" ] && printf 'BUILTIN_IPTV_URL_1=%s\\n' "$BUILTIN_IPTV_URL_1" || true
+            [ -n "$BUILTIN_IPTV_URL_2" ] && printf 'BUILTIN_IPTV_URL_2=%s\\n' "$BUILTIN_IPTV_URL_2" || true
+            [ -n "$BUILTIN_IPTV_URL_3" ] && printf 'BUILTIN_IPTV_URL_3=%s\\n' "$BUILTIN_IPTV_URL_3" || true
           } > .env
 
       - name: Build signed release APK
