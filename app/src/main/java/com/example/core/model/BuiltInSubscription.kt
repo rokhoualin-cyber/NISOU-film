@@ -16,7 +16,8 @@ object BuiltInSubscription {
     val BUNDLED_RAW_NAMES: Set<String> = setOf(
         "Noor TV Mine 4K",
         "Falcon VIP",
-        "Koko Premium 4K"
+        "Koko Premium 4K",
+        "SilverVPN MAG"
     )
 
     fun markedName(rawName: String): String = rawName.trim() + MARKER_SUFFIX
