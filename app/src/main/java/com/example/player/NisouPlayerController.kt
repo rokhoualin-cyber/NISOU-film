@@ -47,7 +47,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
 data class TrackOption(
@@ -448,10 +450,26 @@ class NisouPlayerController(
                 reconnectJob = scope.launch {
                     runCatching { exoPlayer.stop() }
                     delay(300L)
-                    if (released) return@launch
+                    if (released || currentItem?.id != item.id) return@launch
                     runCatching {
-                        selectAudioTrack(alt)
+                        // TrackGroup objects belong to a particular prepared timeline. Clear the
+                        // old UI snapshot and wait for onTracksChanged after prepare() before
+                        // applying an override; reusing the pre-stop group can silently fail or
+                        // select an invalid track on some Media3/device combinations.
+                        val alternateId = alt.id
+                        _audioTracks.value = emptyList()
                         exoPlayer.prepare()
+                        val refreshedTracks = withTimeoutOrNull(6_000L) {
+                            _audioTracks.first { options ->
+                                options.any { it.id == alternateId && it.group != null }
+                            }
+                        }
+                        if (released || currentItem?.id != item.id) return@runCatching
+                        val refreshedAlternate = refreshedTracks
+                            ?.firstOrNull { it.id == alternateId && it.group != null }
+                        if (refreshedAlternate != null) {
+                            selectAudioTrack(refreshedAlternate)
+                        }
                         if (resumePos > 0L && !exoPlayer.isCurrentMediaItemLive) {
                             exoPlayer.seekTo(resumePos)
                         }
