@@ -36,6 +36,7 @@ import com.example.core.model.VerificationStepResult
 import com.example.core.model.VoiceCommandAction
 import com.example.core.network.NisouHttpClient
 import com.example.core.network.TvPairingPayload
+import com.example.core.network.ImportedSubscriptionPayload
 import com.example.core.network.SeriesInfoResult
 import com.example.core.vault.VaultApiResult
 import com.example.core.vault.VaultSubscriptionItem
@@ -634,6 +635,28 @@ class MainViewModel(
                 "Command not recognized: ${action.rawText}"
             }
         }
+    }
+
+    /**
+     * Persists a subscription received through TV QR pairing before acknowledging the phone.
+     * Verification/synchronization starts only after the database write has completed.
+     */
+    suspend fun savePairedSubscription(payload: ImportedSubscriptionPayload): Boolean {
+        return runCatching {
+            val savedId = container.subscriptionRepository.addOrUpdateSubscription(
+                id = 0L,
+                name = payload.name,
+                type = payload.type,
+                serverUrl = payload.serverUrl,
+                username = payload.username,
+                password = payload.password,
+                macAddress = payload.macAddress,
+                makeActive = subscriptions.value.isEmpty()
+            )
+            if (savedId <= 0L) return@runCatching false
+            viewModelScope.launch { verifySubscription(savedId) }
+            true
+        }.getOrDefault(false)
     }
 
     fun saveAndVerifySubscription(
