@@ -41,6 +41,9 @@ interface SubscriptionDao {
     @Query("SELECT * FROM subscriptions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SubscriptionEntity?
 
+    @Query("SELECT * FROM subscriptions WHERE name = :name LIMIT 1")
+    suspend fun getByName(name: String): SubscriptionEntity?
+
     @Query("SELECT * FROM subscriptions WHERE isActive = 1 LIMIT 1")
     fun observeActive(): Flow<SubscriptionEntity?>
 
