@@ -475,6 +475,10 @@ class UpdateSystemRobolectricTest {
         assertEquals("2.0" to 5, UpdateVerifier.parseReleaseTag("v2.0+5"))
         assertEquals("2.1.3" to 20103, UpdateVerifier.parseReleaseTag("v2.1.3"))
         assertEquals("1.5" to 9, UpdateVerifier.parseReleaseTag("v1.5-b9"))
+        // Very large release tags must saturate safely rather than overflow Int.
+        assertEquals("2147483648" to Int.MAX_VALUE, UpdateVerifier.parseReleaseTag("v2147483648"))
+        assertEquals("999999999.999999999.999999999" to Int.MAX_VALUE,
+            UpdateVerifier.parseReleaseTag("v999999999.999999999.999999999"))
 
         // Draft rejected
         val draftJson = validJson.replace("\"draft\": false", "\"draft\": true")
