@@ -76,14 +76,17 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.R
 import com.example.core.model.AppSection
 import com.example.player.PlayerScreen
+import com.example.ui.components.KidsChannelDetailDialog
 import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.NisouBrandWordmark
+import com.example.ui.components.PrivateVaultDialog
 import com.example.ui.components.RoyalAmbientBackdrop
 import com.example.ui.components.SeriesDetailDialog
 import com.example.ui.components.UpdateStatusBanner
 import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.HelpSupportScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NisouKidsScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartHubScreen
@@ -113,7 +116,20 @@ fun NisouAppRoot(
     val homeListState = rememberLazyListState()
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
+    val subscriptions by viewModel.visibleSubscriptions.collectAsStateWithLifecycle()
+    val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
+    val isVaultDialogOpen by viewModel.isVaultDialogOpen.collectAsStateWithLifecycle()
+    val kidsStats by viewModel.kidsStats.collectAsStateWithLifecycle()
+    val kidsCategoryCounts by viewModel.kidsCategoryCounts.collectAsStateWithLifecycle()
+    val kidsCategory by viewModel.kidsCategory.collectAsStateWithLifecycle()
+    val kidsFilterMode by viewModel.kidsFilterMode.collectAsStateWithLifecycle()
+    val kidsSearchQuery by viewModel.kidsSearchQuery.collectAsStateWithLifecycle()
+    val isIndexingKids by viewModel.isIndexingKids.collectAsStateWithLifecycle()
+    val kidsPagedChannels = viewModel.kidsPagedChannels.collectAsLazyPagingItems()
+    val selectedKidsChannel by viewModel.selectedKidsChannel.collectAsStateWithLifecycle()
+    val selectedKidsSources by viewModel.selectedKidsSources.collectAsStateWithLifecycle()
+    val selectedKidsEpg by viewModel.selectedKidsEpg.collectAsStateWithLifecycle()
+    val isLoadingKidsEpg by viewModel.isLoadingKidsEpg.collectAsStateWithLifecycle()
     val activeSub by viewModel.activeSubscription.collectAsStateWithLifecycle()
     val currentSection by viewModel.currentSection.collectAsStateWithLifecycle()
     val activePlayerItem by viewModel.activePlayerItem.collectAsStateWithLifecycle()
@@ -189,7 +205,18 @@ fun NisouAppRoot(
         }
     }
 
-    BackHandler(enabled = activePlayerItem != null || selectedSeries != null || currentSection != AppSection.HOME) {
+    BackHandler(
+        enabled = isVaultDialogOpen || selectedKidsChannel != null ||
+            activePlayerItem != null || selectedSeries != null || currentSection != AppSection.HOME
+    ) {
+        if (isVaultDialogOpen) {
+            viewModel.closeVaultDialog()
+            return@BackHandler
+        }
+        if (selectedKidsChannel != null && activePlayerItem == null) {
+            viewModel.closeKidsChannel()
+            return@BackHandler
+        }
         if (selectedSeries != null && activePlayerItem == null) {
             viewModel.closeSeriesDetail()
             return@BackHandler
@@ -286,6 +313,22 @@ fun NisouAppRoot(
                     onPlay = viewModel::openFromHome,
                     onToggleFavorite = viewModel::toggleFavorite
                 )
+                AppSection.NISOU_KIDS -> NisouKidsScreen(
+                    stats = kidsStats,
+                    categories = kidsCategoryCounts,
+                    selectedCategory = kidsCategory,
+                    filterMode = kidsFilterMode,
+                    searchQuery = kidsSearchQuery,
+                    isIndexing = isIndexingKids,
+                    pagedChannels = kidsPagedChannels,
+                    onSelectCategory = viewModel::setKidsCategory,
+                    onSelectFilterMode = viewModel::setKidsFilterMode,
+                    onSearchQueryChange = viewModel::setKidsSearchQuery,
+                    onRefresh = { viewModel.refreshKidsIndex(silent = false) },
+                    onChannelClick = viewModel::openKidsChannel,
+                    onToggleFavorite = viewModel::toggleKidsFavorite,
+                    onManageSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) }
+                )
                 AppSection.SETTINGS -> SettingsScreen(
                     settings = settings,
                     updateState = updateState,
@@ -303,7 +346,8 @@ fun NisouAppRoot(
                     onInstallUpdate = viewModel::installReadyUpdate,
                     onRetryUpdate = viewModel::retryUpdateDownload,
                     onSyncRemoteConfig = viewModel::syncRemoteConfig,
-                    onClearUpdateLogs = viewModel::clearUpdateLogs
+                    onClearUpdateLogs = viewModel::clearUpdateLogs,
+                    onOpenPrivateVault = viewModel::openVaultDialog
                 )
                 AppSection.HELP -> HelpSupportScreen()
                 else -> CatalogScreen(
@@ -539,6 +583,35 @@ fun NisouAppRoot(
                 onDismiss = viewModel::closeMovieDetail,
                 onPlay = viewModel::playMovieFromDetail,
                 onToggleFavorite = viewModel::toggleFavorite
+            )
+        }
+
+        // NISOU KIDS Channel Detail & Multi-Source Picker Dialog
+        selectedKidsChannel?.let { kidsChannel ->
+            KidsChannelDetailDialog(
+                channel = kidsChannel,
+                sources = selectedKidsSources,
+                epgInfo = selectedKidsEpg,
+                isLoadingEpg = isLoadingKidsEpg,
+                onPlaySource = viewModel::playKidsSource,
+                onToggleFavorite = viewModel::toggleKidsFavorite,
+                onManageSubscriptions = { viewModel.navigateTo(AppSection.SUBSCRIPTIONS) },
+                onDismiss = viewModel::closeKidsChannel
+            )
+        }
+
+        // Private Cloud Vault & Admin Control Panel
+        if (isVaultDialogOpen) {
+            PrivateVaultDialog(
+                state = vaultState,
+                onLoginAndSync = viewModel::loginAndSyncPrivateVault,
+                onSyncNow = { viewModel.syncPrivateVault(silent = false) },
+                onSaveItem = viewModel::saveVaultSubscription,
+                onDeleteItem = viewModel::deleteVaultSubscription,
+                onToggleAutoSync = viewModel::setVaultAutoSync,
+                onToggleShowInMain = viewModel::setVaultShowInMainList,
+                onLockSignOut = viewModel::lockPrivateVault,
+                onDismiss = viewModel::closeVaultDialog
             )
         }
     }

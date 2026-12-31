@@ -6,6 +6,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.AppContainer
+import com.example.core.kids.KidsCategory
+import com.example.core.kids.KidsCategoryCount
+import com.example.core.kids.KidsChannelCardUi
+import com.example.core.kids.KidsChannelSourceUi
+import com.example.core.kids.KidsEpgInfo
+import com.example.core.kids.KidsFilterMode
+import com.example.core.kids.KidsIndexStats
 import com.example.core.model.AppLanguage
 import com.example.core.model.AppSection
 import com.example.core.model.BackdropStyle
@@ -26,6 +33,9 @@ import com.example.core.model.VerificationStepResult
 import com.example.core.model.VoiceCommandAction
 import com.example.core.network.NisouHttpClient
 import com.example.core.network.SeriesInfoResult
+import com.example.core.vault.VaultApiResult
+import com.example.core.vault.VaultSubscriptionItem
+import com.example.core.vault.VaultUiState
 import com.example.core.voice.VoiceCommandParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -129,6 +139,71 @@ class MainViewModel(
         _hasShownSplash.value = true
     }
 
+    private val _isVaultDialogOpen = MutableStateFlow(false)
+    val isVaultDialogOpen: StateFlow<Boolean> = _isVaultDialogOpen.asStateFlow()
+
+    private val _vaultState = MutableStateFlow(
+        container.privateVaultRepository.currentSession().let { session ->
+            VaultUiState(
+                session = session,
+                isUnlocked = session.isAuthenticated,
+                hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds()
+            )
+        }
+    )
+    val vaultState: StateFlow<VaultUiState> = _vaultState.asStateFlow()
+
+    val visibleSubscriptions: StateFlow<List<SubscriptionSummary>> =
+        combine(subscriptions, _vaultState) { allSubs, vault ->
+            val hidden = vault.hiddenLocalSubIds
+            if (hidden.isEmpty()) allSubs else allSubs.filterNot { it.id in hidden }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // --- NISOU KIDS state ---
+    private val _kidsCategory = MutableStateFlow(KidsCategory.ALL)
+    val kidsCategory: StateFlow<KidsCategory> = _kidsCategory.asStateFlow()
+
+    private val _kidsFilterMode = MutableStateFlow(KidsFilterMode.ALL)
+    val kidsFilterMode: StateFlow<KidsFilterMode> = _kidsFilterMode.asStateFlow()
+
+    private val _kidsSearchQuery = MutableStateFlow("")
+    val kidsSearchQuery: StateFlow<String> = _kidsSearchQuery.asStateFlow()
+
+    private val _isIndexingKids = MutableStateFlow(false)
+    val isIndexingKids: StateFlow<Boolean> = _isIndexingKids.asStateFlow()
+
+    val kidsStats: StateFlow<KidsIndexStats> = container.kidsRepository.stats
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), KidsIndexStats())
+
+    val kidsCategoryCounts: StateFlow<List<KidsCategoryCount>> = _kidsFilterMode
+        .flatMapLatest { mode -> container.kidsRepository.observeCategoryCounts(mode) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val kidsPagedChannels: Flow<PagingData<KidsChannelCardUi>> = combine(
+        _kidsCategory,
+        _kidsFilterMode,
+        _kidsSearchQuery
+    ) { category, mode, query ->
+        Triple(category, mode, query)
+    }.flatMapLatest { (category, mode, query) ->
+        container.kidsRepository.pagedChannels(category, mode, query)
+    }.cachedIn(viewModelScope)
+
+    private val _selectedKidsChannel = MutableStateFlow<KidsChannelCardUi?>(null)
+    val selectedKidsChannel: StateFlow<KidsChannelCardUi?> = _selectedKidsChannel.asStateFlow()
+
+    private val _selectedKidsSources = MutableStateFlow<List<KidsChannelSourceUi>>(emptyList())
+    val selectedKidsSources: StateFlow<List<KidsChannelSourceUi>> = _selectedKidsSources.asStateFlow()
+
+    private val _selectedKidsEpg = MutableStateFlow<KidsEpgInfo?>(null)
+    val selectedKidsEpg: StateFlow<KidsEpgInfo?> = _selectedKidsEpg.asStateFlow()
+
+    private val _isLoadingKidsEpg = MutableStateFlow(false)
+    val isLoadingKidsEpg: StateFlow<Boolean> = _isLoadingKidsEpg.asStateFlow()
+
+    private var kidsEpgJob: kotlinx.coroutines.Job? = null
+    private var kidsIndexJob: kotlinx.coroutines.Job? = null
+
     init {
         // Restore previous section seamlessly after an APK update
         container.updateCoordinator.logStore.consumePostUpdateRestoreRoute()?.let { route ->
@@ -137,6 +212,12 @@ class MainViewModel(
                 _sectionBackStack.value = if (restored == AppSection.HOME) listOf(AppSection.HOME)
                 else listOf(AppSection.HOME, restored)
             }
+        }
+
+        // Silent auto-sync for Private Cloud Vault when already authenticated
+        val initialVaultSession = _vaultState.value.session
+        if (initialVaultSession.isAuthenticated && initialVaultSession.autoSyncOnLaunch) {
+            syncPrivateVault(silent = true)
         }
 
         // Observe auto-update preference (ON by default) and keep JobScheduler + network callback in sync
@@ -284,6 +365,9 @@ class MainViewModel(
     }.cachedIn(viewModelScope)
 
     fun navigateTo(section: AppSection) {
+        if (section == AppSection.NISOU_KIDS && kidsStats.value.lastIndexedAtMs == 0L) {
+            refreshKidsIndex(silent = true)
+        }
         if (_currentSection.value == section) return
         _currentSection.value = section
         val stack = _sectionBackStack.value.toMutableList()
@@ -299,6 +383,14 @@ class MainViewModel(
     }
 
     fun navigateBack(): Boolean {
+        if (_isVaultDialogOpen.value) {
+            closeVaultDialog()
+            return true
+        }
+        if (_selectedKidsChannel.value != null && _activePlayerItem.value == null) {
+            closeKidsChannel()
+            return true
+        }
         if (_activePlayerItem.value != null) {
             closePlayer()
             return true
@@ -572,6 +664,7 @@ class MainViewModel(
                     _lastVerification.value = completed
                     _isVerifying.value = false
                     _statusBanner.value = completed.summaryMessage
+                    refreshKidsIndex(silent = true)
                 }
             } else {
                 _lastVerification.value = res
@@ -603,6 +696,7 @@ class MainViewModel(
             )
             _isSyncing.value = false
             _statusBanner.value = if (err == null) {
+                refreshKidsIndex(silent = true)
                 "Synced $count items for ${section.name.replace('_', ' ').lowercase()}."
             } else {
                 "${err.title} ${err.suggestion}"
@@ -620,8 +714,256 @@ class MainViewModel(
     fun deleteSubscription(id: Long) {
         viewModelScope.launch {
             container.subscriptionRepository.deleteSubscription(id)
+            container.privateVaultRepository.notifyLocalDeleted(id)
+            _vaultState.value = _vaultState.value.copy(
+                hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds()
+            )
+            refreshKidsIndex(silent = true)
             _statusBanner.value = "Subscription and isolated database removed."
         }
+    }
+
+    // --- NISOU KIDS actions ---
+    fun setKidsCategory(category: KidsCategory) {
+        _kidsCategory.value = category
+    }
+
+    fun setKidsFilterMode(mode: KidsFilterMode) {
+        _kidsFilterMode.value = mode
+    }
+
+    fun setKidsSearchQuery(query: String) {
+        _kidsSearchQuery.value = query
+    }
+
+    fun refreshKidsIndex(silent: Boolean = false) {
+        if (kidsIndexJob?.isActive == true && silent) return
+        kidsIndexJob?.cancel()
+        kidsIndexJob = viewModelScope.launch {
+            _isIndexingKids.value = true
+            try {
+                val stats = container.kidsRepository.refreshFullIndex()
+                if (!silent) {
+                    _statusBanner.value = "Indexed ${stats.totalPlayableChannels} kids channels (${stats.totalSources} sources)."
+                }
+            } catch (t: Throwable) {
+                if (!silent) {
+                    _statusBanner.value = t.message ?: "Could not refresh NISOU KIDS index."
+                }
+            } finally {
+                _isIndexingKids.value = false
+            }
+        }
+    }
+
+    fun openKidsChannel(card: KidsChannelCardUi) {
+        kidsEpgJob?.cancel()
+        _selectedKidsChannel.value = card
+        _selectedKidsSources.value = emptyList()
+        _selectedKidsEpg.value = null
+        _isLoadingKidsEpg.value = false
+        viewModelScope.launch {
+            val sources = container.kidsRepository.getSourcesForChannel(card.canonicalKey)
+            if (_selectedKidsChannel.value?.canonicalKey != card.canonicalKey) return@launch
+            _selectedKidsSources.value = sources
+            val epgCandidate = sources.firstOrNull {
+                it.mediaType == MediaType.LIVE &&
+                    it.protocolType.equals(ProtocolType.XTREAM.name, ignoreCase = true)
+            }
+            if (epgCandidate != null) {
+                _isLoadingKidsEpg.value = true
+                kidsEpgJob = viewModelScope.launch {
+                    val info = runCatching {
+                        container.kidsRepository.fetchAndCacheEpg(epgCandidate, settings.value)
+                    }.getOrNull()
+                    if (_selectedKidsChannel.value?.canonicalKey == card.canonicalKey) {
+                        _selectedKidsEpg.value = info
+                        _isLoadingKidsEpg.value = false
+                    }
+                }
+            }
+        }
+    }
+
+    fun closeKidsChannel() {
+        kidsEpgJob?.cancel()
+        _selectedKidsChannel.value = null
+        _selectedKidsSources.value = emptyList()
+        _selectedKidsEpg.value = null
+        _isLoadingKidsEpg.value = false
+    }
+
+    fun playKidsSource(source: KidsChannelSourceUi) {
+        val queue = _selectedKidsSources.value.map { it.toMediaItemUi() }
+        closeKidsChannel()
+        openPlayer(source.toMediaItemUi(), queue)
+    }
+
+    fun toggleKidsFavorite(card: KidsChannelCardUi) {
+        viewModelScope.launch {
+            container.kidsRepository.toggleFavorite(card.canonicalKey, card.isFavorite)
+            val selected = _selectedKidsChannel.value
+            if (selected?.canonicalKey == card.canonicalKey) {
+                _selectedKidsChannel.value = selected.copy(isFavorite = !card.isFavorite)
+            }
+        }
+    }
+
+    // --- Private Cloud Vault actions ---
+    fun openVaultDialog() {
+        val session = container.privateVaultRepository.currentSession()
+        _vaultState.value = _vaultState.value.copy(
+            session = session,
+            isUnlocked = session.isAuthenticated,
+            hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds(),
+            errorMessage = null,
+            statusMessage = null
+        )
+        _isVaultDialogOpen.value = true
+        if (session.isAuthenticated) {
+            syncPrivateVault(silent = true)
+        }
+    }
+
+    fun closeVaultDialog() {
+        _isVaultDialogOpen.value = false
+    }
+
+    fun loginAndSyncPrivateVault(serverUrl: String, username: String, password: String) {
+        viewModelScope.launch {
+            _vaultState.value = _vaultState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+            when (val res = container.privateVaultRepository.loginAndSync(serverUrl, username, password, settings.value)) {
+                is VaultApiResult.Failure -> {
+                    _vaultState.value = _vaultState.value.copy(
+                        isBusy = false,
+                        isUnlocked = if (res.isAuthExpired) false else _vaultState.value.isUnlocked,
+                        errorMessage = res.message
+                    )
+                }
+                is VaultApiResult.Success -> {
+                    val (session, items) = res.data
+                    _vaultState.value = _vaultState.value.copy(
+                        session = session,
+                        isUnlocked = true,
+                        isBusy = false,
+                        remoteItems = items,
+                        hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds(),
+                        statusMessage = "Synced ${items.count { it.isEnabled }} subscription(s).",
+                        errorMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncPrivateVault(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) {
+                _vaultState.value = _vaultState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+            }
+            when (val res = container.privateVaultRepository.syncFromServer(settings.value)) {
+                is VaultApiResult.Failure -> {
+                    if (!silent || res.isAuthExpired) {
+                        _vaultState.value = _vaultState.value.copy(
+                            isBusy = false,
+                            isUnlocked = if (res.isAuthExpired) false else _vaultState.value.isUnlocked,
+                            errorMessage = if (silent) null else res.message
+                        )
+                    }
+                }
+                is VaultApiResult.Success -> {
+                    val items = res.data
+                    _vaultState.value = _vaultState.value.copy(
+                        session = container.privateVaultRepository.currentSession(),
+                        isUnlocked = true,
+                        isBusy = false,
+                        remoteItems = items,
+                        hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds(),
+                        statusMessage = if (silent) null else "Synced ${items.count { it.isEnabled }} subscription(s).",
+                        errorMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveVaultSubscription(item: VaultSubscriptionItem, isUpdate: Boolean) {
+        viewModelScope.launch {
+            _vaultState.value = _vaultState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+            when (val res = container.privateVaultRepository.saveRemoteSubscription(item, isUpdate, settings.value)) {
+                is VaultApiResult.Failure -> {
+                    _vaultState.value = _vaultState.value.copy(
+                        isBusy = false,
+                        isUnlocked = if (res.isAuthExpired) false else _vaultState.value.isUnlocked,
+                        errorMessage = res.message
+                    )
+                }
+                is VaultApiResult.Success -> {
+                    val items = res.data
+                    _vaultState.value = _vaultState.value.copy(
+                        session = container.privateVaultRepository.currentSession(),
+                        isBusy = false,
+                        remoteItems = items,
+                        hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds(),
+                        statusMessage = "Vault updated and synced.",
+                        errorMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteVaultSubscription(remoteId: String) {
+        viewModelScope.launch {
+            _vaultState.value = _vaultState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+            when (val res = container.privateVaultRepository.deleteRemoteSubscription(remoteId, true, settings.value)) {
+                is VaultApiResult.Failure -> {
+                    _vaultState.value = _vaultState.value.copy(
+                        isBusy = false,
+                        isUnlocked = if (res.isAuthExpired) false else _vaultState.value.isUnlocked,
+                        errorMessage = res.message
+                    )
+                }
+                is VaultApiResult.Success -> {
+                    val items = res.data
+                    _vaultState.value = _vaultState.value.copy(
+                        session = container.privateVaultRepository.currentSession(),
+                        isBusy = false,
+                        remoteItems = items,
+                        hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds(),
+                        statusMessage = "Vault subscription deleted.",
+                        errorMessage = null
+                    )
+                    refreshKidsIndex(silent = true)
+                }
+            }
+        }
+    }
+
+    fun setVaultAutoSync(enabled: Boolean) {
+        container.privateVaultRepository.setAutoSyncOnLaunch(enabled)
+        _vaultState.value = _vaultState.value.copy(
+            session = container.privateVaultRepository.currentSession()
+        )
+    }
+
+    fun setVaultShowInMainList(visible: Boolean) {
+        container.privateVaultRepository.setShowInMainList(visible)
+        _vaultState.value = _vaultState.value.copy(
+            session = container.privateVaultRepository.currentSession(),
+            hiddenLocalSubIds = container.privateVaultRepository.hiddenLocalSubscriptionIds()
+        )
+    }
+
+    fun lockPrivateVault() {
+        container.privateVaultRepository.lockAndSignOut()
+        _vaultState.value = _vaultState.value.copy(
+            session = container.privateVaultRepository.currentSession(),
+            isUnlocked = false,
+            remoteItems = emptyList(),
+            statusMessage = null,
+            errorMessage = null
+        )
     }
 
     fun clearBanner() {

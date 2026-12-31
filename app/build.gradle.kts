@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -17,6 +19,21 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envFile = rootProject.file(".env")
+    val envProps = Properties()
+    if (envFile.exists()) {
+      envFile.inputStream().use { envProps.load(it) }
+    }
+    val rawBuiltInIptvUrl = (
+      envProps.getProperty("BUILTIN_IPTV_URL")
+        ?: System.getenv("BUILTIN_IPTV_URL")
+        ?: ""
+      ).trim().trim('"', '\'')
+    val escapedBuiltInIptvUrl = rawBuiltInIptvUrl
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    buildConfigField("String", "BUILTIN_IPTV_URL", "\"$escapedBuiltInIptvUrl\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -73,6 +90,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("BUILTIN_IPTV_URL")
 }
 
 // Some unused dependencies are commented out below instead of being removed.

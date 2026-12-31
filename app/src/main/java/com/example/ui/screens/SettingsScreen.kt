@@ -92,7 +92,8 @@ fun SettingsScreen(
     onInstallUpdate: () -> Unit = {},
     onRetryUpdate: () -> Unit = {},
     onSyncRemoteConfig: () -> Unit = {},
-    onClearUpdateLogs: () -> Unit = {}
+    onClearUpdateLogs: () -> Unit = {},
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     var selectedDnsMode by remember(settings.dnsMode) { mutableStateOf(settings.dnsMode) }
     var dnsInput by remember(settings.customDnsHost) { mutableStateOf(settings.customDnsHost) }
@@ -575,6 +576,29 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Private Cloud Vault & Control Panel (zero embedded credentials)
+        item {
+            SettingsCard(title = stringResource(R.string.vault_title)) {
+                Text(
+                    text = stringResource(R.string.vault_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenPrivateVault,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_open_private_vault_button")
+                ) {
+                    Icon(Icons.Rounded.Security, contentDescription = null, tint = GoldPrimary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.vault_open_button), color = Color.White)
                 }
             }
         }

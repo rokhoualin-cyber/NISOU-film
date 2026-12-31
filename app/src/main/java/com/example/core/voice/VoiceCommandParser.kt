@@ -19,6 +19,7 @@ object VoiceCommandParser {
             containsAny(text, "أفلام", "فيلم", "movie", "film", "films") -> AppSection.MOVIES
             containsAny(text, "مسلسل", "series", "série", "séries") -> AppSection.SERIES
             containsAny(text, "مباشر", "قنوات", "live", "direct", "tv") -> AppSection.LIVE_TV
+            containsAny(text, "nisou kids", "nisoukids", "نيسو كيدز") -> AppSection.NISOU_KIDS
             containsAny(text, "أطفال", "طفل", "kids", "enfant", "cartoon") -> AppSection.KIDS
             containsAny(text, "وثائق", "document", "discovery") -> AppSection.DOCUMENTARIES
             containsAny(text, "سينما", "cinema", "cinéma") -> AppSection.CINEMA

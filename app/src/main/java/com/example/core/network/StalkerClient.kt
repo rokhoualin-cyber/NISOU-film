@@ -157,12 +157,23 @@ class StalkerClient(private val httpClient: OkHttpClient) {
                 break
             }
             lastError = err
-            if (err is IptvError.DnsFailure || err is IptvError.ConnectionRefused || err is IptvError.TlsError) break
+            if (err is IptvError.DnsFailure || err is IptvError.ConnectionRefused ||
+                err is IptvError.ConnectTimeout || err is IptvError.TlsError || err is IptvError.WafBlocked
+            ) {
+                break
+            }
         }
         if (resolvedEndpoint == null || token.isNullOrBlank()) {
             return@withContext emptyList<MediaItemUi>() to (lastError ?: IptvError.StalkerTokenFailure())
         }
-        fetchChannelsInternal(subscriptionId, resolvedEndpoint, cleanMac, token, maxItems)
+        val first = fetchChannelsInternal(subscriptionId, resolvedEndpoint, cleanMac, token, maxItems)
+        if (first.second is IptvError.StalkerTokenFailure) {
+            val (refreshedToken, refreshErr) = handshake(resolvedEndpoint, cleanMac)
+            if (!refreshedToken.isNullOrBlank() && refreshErr == null) {
+                return@withContext fetchChannelsInternal(subscriptionId, resolvedEndpoint, cleanMac, refreshedToken, maxItems)
+            }
+        }
+        first
     }
 
     /**
@@ -185,13 +196,25 @@ class StalkerClient(private val httpClient: OkHttpClient) {
                 token = tok
                 break
             }
-            if (err is IptvError.DnsFailure || err is IptvError.ConnectionRefused || err is IptvError.TlsError) break
+            if (err is IptvError.DnsFailure || err is IptvError.ConnectionRefused ||
+                err is IptvError.ConnectTimeout || err is IptvError.TlsError || err is IptvError.WafBlocked
+            ) {
+                break
+            }
         }
         val endpoint = resolvedEndpoint ?: return@withContext null
         val tok = token ?: return@withContext null
         val encodedCmd = URLEncoder.encode(rawCmd.trim(), "UTF-8")
         val url = "$endpoint?type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=undefined&disable_ad=0&download=0&JsHttpRequest=1-xml"
-        val (body, err) = executeStalkerGet(url, cleanMac, tok)
+        var (body, err) = executeStalkerGet(url, cleanMac, tok)
+        if (err is IptvError.StalkerTokenFailure) {
+            val (refreshedToken, refreshErr) = handshake(endpoint, cleanMac)
+            if (!refreshedToken.isNullOrBlank() && refreshErr == null) {
+                val retry = executeStalkerGet(url, cleanMac, refreshedToken)
+                body = retry.first
+                err = retry.second
+            }
+        }
         if (err != null || body.isNullOrBlank()) return@withContext null
         val cmd = runCatching {
             JSONObject(body).optJSONObject("js")?.optString("cmd")

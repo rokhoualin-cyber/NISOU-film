@@ -38,6 +38,9 @@ interface SubscriptionDao {
     @Query("SELECT * FROM subscriptions ORDER BY isActive DESC, id DESC")
     fun observeAll(): Flow<List<SubscriptionEntity>>
 
+    @Query("SELECT * FROM subscriptions ORDER BY isActive DESC, id DESC")
+    suspend fun getAllOnce(): List<SubscriptionEntity>
+
     @Query("SELECT * FROM subscriptions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SubscriptionEntity?
 

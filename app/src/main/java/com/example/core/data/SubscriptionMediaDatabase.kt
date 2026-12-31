@@ -51,6 +51,9 @@ interface MediaItemDao {
     @Query("SELECT COUNT(*) FROM media_items")
     suspend fun totalCount(): Int
 
+    @Query("SELECT * FROM media_items ORDER BY rowid ASC LIMIT :limit OFFSET :offset")
+    suspend fun readBatch(limit: Int, offset: Int): List<MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaItemEntity?
 

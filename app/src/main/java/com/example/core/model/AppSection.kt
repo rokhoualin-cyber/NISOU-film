@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.Theaters
+import androidx.compose.material.icons.rounded.Toys
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -26,7 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
 
 /**
- * All 20 required sections of NISOU4K.
+ * All 21 sections of NISOU4K (original 20 sections + independent NISOU KIDS hub).
  */
 enum class AppSection(
     val route: String,
@@ -42,6 +43,7 @@ enum class AppSection(
 
     SPORTS("sports", R.string.sec_sports, Icons.Rounded.SportsSoccer, SectionGroup.CATEGORIES, "SPORTS"),
     KIDS("kids", R.string.sec_kids, Icons.Rounded.ChildCare, SectionGroup.CATEGORIES, "KIDS"),
+    NISOU_KIDS("nisou_kids", R.string.sec_nisou_kids, Icons.Rounded.Toys, SectionGroup.CATEGORIES, "NISOU_KIDS"),
     DOCUMENTARIES("documentaries", R.string.sec_documentaries, Icons.Rounded.VideoLibrary, SectionGroup.CATEGORIES, "DOCUMENTARIES"),
     CINEMA("cinema", R.string.sec_cinema, Icons.Rounded.Theaters, SectionGroup.CATEGORIES, "CINEMA"),
     INTERNATIONAL("international", R.string.sec_international, Icons.Rounded.Public, SectionGroup.CATEGORIES, "INTERNATIONAL"),

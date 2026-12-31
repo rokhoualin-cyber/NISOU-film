@@ -289,10 +289,11 @@ class UpdateSystemRobolectricTest {
             assertTrue(ready.stage == UpdateStage.READY_TO_INSTALL || ready.stage == UpdateStage.PERMISSION_REQUIRED)
             assertTrue(ready.signatureVerified)
             assertNotNull(ready.readyApkPath)
-            assertTrue(File(ready.readyApkPath!!).exists())
+            val readyPath = requireNotNull(ready.readyApkPath)
+            assertTrue(File(readyPath).exists())
 
             // Verify FileProvider install Intent shape
-            val installIntent = ApkInstaller.buildInstallIntent(context, File(ready.readyApkPath!!))
+            val installIntent = ApkInstaller.buildInstallIntent(context, File(readyPath))
             assertEquals(Intent.ACTION_VIEW, installIntent.action)
             assertEquals("application/vnd.android.package-archive", installIntent.type)
             assertEquals("${context.packageName}.fileprovider", installIntent.data?.authority)

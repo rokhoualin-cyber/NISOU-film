@@ -825,4 +825,148 @@ class ExampleRobolectricTest {
         }
         assertEquals(5000L, com.example.ui.screens.SPLASH_DURATION_MS)
     }
+
+    @Test
+    fun stalkerClient_reauthenticatesOnceOnExpiredToken() = runTest {
+        val server = java.net.ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val handshakeCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val channelsCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val createLinkCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine().orEmpty()
+                        var authHeader = ""
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.startsWith("Authorization:", ignoreCase = true)) {
+                                authHeader = h.substringAfter(':').trim()
+                            }
+                        }
+                        val (status, body) = when {
+                            "action=handshake" in reqLine -> {
+                                val n = handshakeCount.incrementAndGet()
+                                "200 OK" to """{"js":{"token":"tok_$n"}}"""
+                            }
+                            "action=get_all_channels" in reqLine -> {
+                                channelsCalls.incrementAndGet()
+                                if (authHeader == "Bearer tok_1") {
+                                    "401 Unauthorized" to """{"error":"expired"}"""
+                                } else {
+                                    "200 OK" to """{"js":{"data":[{"id":"1","name":"News HD","cmd":"http://stream.test/live/1.ts","logo":""}]}}"""
+                                }
+                            }
+                            "action=create_link" in reqLine -> {
+                                createLinkCalls.incrementAndGet()
+                                if (authHeader == "Bearer tok_3") {
+                                    "401 Unauthorized" to """{"error":"expired"}"""
+                                } else {
+                                    "200 OK" to """{"js":{"cmd":"ffmpeg http://stream.test/tokenized/1.m3u8"}}"""
+                                }
+                            }
+                            else -> "404 Not Found" to ""
+                        }
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().write(bytes)
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        try {
+            val client = com.example.core.network.StalkerClient(
+                com.example.core.network.NisouHttpClient.create(timeoutSeconds = 5)
+            )
+            val base = "http://127.0.0.1:${server.localPort}/server/load.php"
+            val (channels, err) = client.fetchLiveChannels(1L, base, "00:1A:79:11:22:33")
+            assertNull(err)
+            assertEquals(1, channels.size)
+            assertEquals("News HD", channels.first().title)
+            assertEquals(2, channelsCalls.get())
+
+            val resolved = client.resolvePlayableStreamUrl(base, "00:1A:79:11:22:33", "http://stream.test/live/1.ts")
+            assertEquals("http://stream.test/tokenized/1.m3u8", resolved)
+            assertEquals(2, createLinkCalls.get())
+        } finally {
+            running.set(false)
+            server.close()
+        }
+    }
+
+    @Test
+    fun xtreamClient_verifyFastCapsAtThreeAndHandlesNonArrayJson() = runTest {
+        val server = java.net.ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val returnNonArray = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val thread = Thread {
+            while (running.get()) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    sock.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine().orEmpty()
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val body = when {
+                            "action=get_live_streams" in reqLine && returnNonArray.get() ->
+                                """{"error":"temporarily blocked"}"""
+                            "action=get_live_streams" in reqLine ->
+                                """[
+                                    {"stream_id":1,"name":"Ch 1"},
+                                    {"stream_id":2,"name":"Ch 2"},
+                                    {"stream_id":3,"name":"Ch 3"},
+                                    {"stream_id":4,"name":"Ch 4"},
+                                    {"stream_id":5,"name":"Ch 5"}
+                                ]"""
+                            else ->
+                                """{"user_info":{"auth":1,"status":"Active","exp_date":"1893456000"}}"""
+                        }
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        it.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        it.getOutputStream().write(bytes)
+                        it.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        try {
+            val client = com.example.core.network.XtreamClient(
+                com.example.core.network.NisouHttpClient.create(timeoutSeconds = 5)
+            )
+            val base = "http://127.0.0.1:${server.localPort}"
+
+            val okRes = client.verifyFast(base, "alice", "secret")
+            assertNull(okRes.error)
+            assertEquals(3, okRes.sampleStreamsVerified)
+
+            returnNonArray.set(true)
+            val badRes = client.verifyFast(base, "alice", "secret")
+            org.junit.Assert.assertNotNull(badRes.error)
+            assertEquals("Live", badRes.failedStage)
+            assertEquals("EMPTY_PLAYLIST", badRes.error!!.code)
+        } finally {
+            running.set(false)
+            server.close()
+        }
+    }
 }

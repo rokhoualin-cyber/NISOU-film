@@ -12,7 +12,12 @@ import com.example.core.data.MediaRepository
 import com.example.core.data.SettingsStore
 import com.example.core.data.SubscriptionDatabaseManager
 import com.example.core.data.SubscriptionRepository
+import com.example.core.kids.KidsIndexDatabase
+import com.example.core.kids.KidsRepository
 import com.example.core.model.BuiltInSubscription
+import com.example.core.vault.PrivateVaultClient
+import com.example.core.vault.PrivateVaultRepository
+import com.example.core.vault.PrivateVaultStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,12 +36,34 @@ class AppContainer(application: Application) {
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
 
+    val kidsDatabase: KidsIndexDatabase = Room.databaseBuilder(
+        application,
+        KidsIndexDatabase::class.java,
+        KidsIndexDatabase.DB_NAME
+    )
+        .addMigrations(KidsIndexDatabase.MIGRATION_1_2)
+        .build()
+
     val subscriptionRepository = SubscriptionRepository(
         dao = masterDatabase.subscriptionDao(),
         dbManager = dbManager
     )
 
     val mediaRepository = MediaRepository(dbManager)
+
+    val kidsRepository = KidsRepository(
+        masterDao = masterDatabase.subscriptionDao(),
+        dbManager = dbManager,
+        kidsDao = kidsDatabase.kidsIndexDao()
+    )
+
+    val privateVaultStore = PrivateVaultStore(application)
+    val privateVaultClient = PrivateVaultClient()
+    val privateVaultRepository = PrivateVaultRepository(
+        store = privateVaultStore,
+        client = privateVaultClient,
+        subscriptionRepository = subscriptionRepository
+    )
 
     val updateCoordinator = com.example.core.update.UpdateCoordinator(application)
 }

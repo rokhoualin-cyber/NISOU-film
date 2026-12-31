@@ -213,7 +213,9 @@ class NisouCoreUnitTest {
 
     @Test
     fun allTwentyRequiredSectionsExist() {
-        assertEquals(20, AppSection.entries.size)
+        assertEquals(21, AppSection.entries.size)
+        assertTrue(AppSection.entries.contains(AppSection.KIDS))
+        assertTrue(AppSection.entries.contains(AppSection.NISOU_KIDS))
     }
 
     @Test
