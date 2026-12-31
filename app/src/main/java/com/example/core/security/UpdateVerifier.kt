@@ -196,17 +196,23 @@ object UpdateVerifier {
         val clean = rawTag.trim().removePrefix("v").removePrefix("V")
         val codeMatch = Regex("""(?:[+\-](?:b|build|code)?)(\d+)$""", RegexOption.IGNORE_CASE).find(clean)
         if (codeMatch != null) {
-            val code = codeMatch.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
+            // Parse as Long before narrowing: an oversized tag must never wrap to a
+            // negative/low versionCode and accidentally appear older than the install.
+            val parsedCode = codeMatch.groupValues[1].toLongOrNull() ?: Long.MAX_VALUE
+            val code = parsedCode.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
             val name = clean.substring(0, codeMatch.range.first).trim().ifBlank { clean }
             return name to code
         }
-        val parts = clean.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+        // Bound each component and do the arithmetic in Long to prevent Int overflow.
+        val parts = clean.split(".").mapNotNull {
+            it.filter(Char::isDigit).toLongOrNull()?.coerceAtMost(Int.MAX_VALUE.toLong())
+        }
         val derivedCode = when {
-            parts.size >= 3 -> parts[0] * 10000 + parts[1] * 100 + parts[2]
-            parts.size == 2 -> parts[0] * 100 + parts[1]
+            parts.size >= 3 -> parts[0] * 10000L + parts[1] * 100L + parts[2]
+            parts.size == 2 -> parts[0] * 100L + parts[1]
             parts.size == 1 -> parts[0]
-            else -> 1
-        }.coerceAtLeast(1)
+            else -> 1L
+        }.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
         return clean.ifBlank { "1.0" } to derivedCode
     }
 
