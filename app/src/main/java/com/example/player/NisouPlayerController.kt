@@ -576,10 +576,23 @@ class NisouPlayerController(
             mapped is IptvError.Unauthorized || mapped is IptvError.ConnectionRefused
 
         // 1) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
+        // A 456/458 is a provider rejection, so do not rotate User-Agent or HTTP transport.
+        // One bounded exception is safe: if the very next candidate is a different container
+        // URL but uses the exact same transport and User-Agent, try that alternate format once
+        // (e.g. HLS -> TS when the panel advertises both). Never continue after that one probe.
+        val nextSpecForRejectedStream = attemptPlan.getOrNull(attemptIndex + 1)
+        val oneShotContainerFallbackFor456 = (httpCode == 456 || httpCode == 458) &&
+            attemptIndex == 0 &&
+            nextSpecForRejectedStream != null &&
+            activeSpec?.url != nextSpecForRejectedStream.url &&
+            activeSpec?.transport == nextSpecForRejectedStream.transport &&
+            activeSpec?.userAgent == nextSpecForRejectedStream.userAgent
+
         val canSwitchPlan = !isFatalAuthOrTls &&
             attemptIndex + 1 < attemptPlan.size &&
             (
-                (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
+                oneShotContainerFallbackFor456 ||
+                    (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
                     (httpCode == 404 && attemptPlan[attemptIndex + 1].url != activeSpec?.url) ||
                     (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) ||
                     (error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
@@ -825,17 +838,11 @@ class NisouPlayerController(
         plan.add(
             StreamAttemptSpec(
                 url = c1.first,
-                userAgent = if (primaryUa == NisouHttpClient.PLAYER_ALT_USER_AGENT) {
-                    NisouHttpClient.PLAYER_FALLBACK_USER_AGENT
-                } else {
-                    NisouHttpClient.PLAYER_ALT_USER_AGENT
-                },
+                // Keep the same transport and User-Agent for the one-shot 456/458 container probe.
+                // This changes only the stream format/path, not the provider-facing client identity.
+                userAgent = primaryUa,
                 transport = StreamTransport.OKHTTP,
-                label = if (primaryUa == NisouHttpClient.PLAYER_ALT_USER_AGENT) {
-                    "VLC · ${c1.second}"
-                } else {
-                    "Smarters · ${c1.second}"
-                },
+                label = "$primaryUaLabel · ${c1.second}",
                 forceMimeType = false,
                 extraHeaders = extraHeaders
             )
