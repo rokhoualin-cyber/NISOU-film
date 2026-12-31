@@ -302,6 +302,7 @@ fun NisouAppRoot(
                     onSaveAndVerify = { id, name, type, url, user, pass, mac, makeActive ->
                         viewModel.saveAndVerifySubscription(id, name, type, url, user, pass, mac, makeActive, true)
                     },
+                    onImportPairedSubscription = viewModel::savePairedSubscription,
                     onVerify = viewModel::verifySubscription,
                     onTestDns = viewModel::testDnsForSubscription,
                     onActivate = viewModel::activateSubscription,
