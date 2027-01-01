@@ -78,7 +78,7 @@ data class TvPairingPayload(
             val pin = obj.optString("pin").trim()
             val exp = obj.optLong("exp", 0L)
             if (host.isBlank() || port !in 1..65535) return null
-            if (!TOKEN_REGEX.matches(token) || !PIN_REGEX.matches(pin) || exp <= 0L) return null
+            if (!TOKEN_REGEX.matches(token) || !PIN_REGEX.matches(pin) || exp <= System.currentTimeMillis()) return null
             val resolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
             if (!isPrivateLanAddress(resolved, allowLoopback = allowLoopback)) return null
             return TvPairingPayload(
