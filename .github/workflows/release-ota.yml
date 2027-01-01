@@ -70,24 +70,39 @@ jobs:
 
       - name: Write available private subscription configuration
         env:
+          BUILTIN_IPTV_URL_LEGACY: ${{ secrets.BUILTIN_IPTV_URL }}
           BUILTIN_IPTV_URL_1: ${{ secrets.BUILTIN_IPTV_URL_1 }}
           BUILTIN_IPTV_URL_2: ${{ secrets.BUILTIN_IPTV_URL_2 }}
           BUILTIN_IPTV_URL_3: ${{ secrets.BUILTIN_IPTV_URL_3 }}
+          BUILTIN_STALKER_PORTAL: ${{ secrets.BUILTIN_STALKER_PORTAL }}
+          BUILTIN_STALKER_MAC: ${{ secrets.BUILTIN_STALKER_MAC }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          # Backward compatibility: the original single-source secret maps to slot 1.
+          SRC1="${BUILTIN_IPTV_URL_1:-${BUILTIN_IPTV_URL_LEGACY:-}}"
+          SRC2="${BUILTIN_IPTV_URL_2:-}"
+          SRC3="${BUILTIN_IPTV_URL_3:-}"
+          [ "$SRC1" = "DISABLED" ] && SRC1=""
+          [ "$SRC2" = "DISABLED" ] && SRC2=""
+          [ "$SRC3" = "DISABLED" ] && SRC3=""
+          [ "${BUILTIN_STALKER_PORTAL:-}" = "DISABLED" ] && BUILTIN_STALKER_PORTAL=""
+          [ "${BUILTIN_STALKER_MAC:-}" = "DISABLED" ] && BUILTIN_STALKER_MAC=""
           missing=()
-          for name in BUILTIN_IPTV_URL_1 BUILTIN_IPTV_URL_2 BUILTIN_IPTV_URL_3; do
-            if [ -z "${!name}" ]; then missing+=("$name"); fi
-          done
+          [ -z "$SRC1" ] && missing+=("BUILTIN_IPTV_URL_1")
+          [ -z "$SRC2" ] && missing+=("BUILTIN_IPTV_URL_2")
+          [ -z "$SRC3" ] && missing+=("BUILTIN_IPTV_URL_3")
           if [ "${#missing[@]}" -gt 0 ]; then
             printf '::warning::Built-in sources not configured (names only): %s\n' "${missing[*]}"
           fi
           {
-            [ -n "$BUILTIN_IPTV_URL_1" ] && printf 'BUILTIN_IPTV_URL_1=%s\n' "$BUILTIN_IPTV_URL_1" || true
-            [ -n "$BUILTIN_IPTV_URL_2" ] && printf 'BUILTIN_IPTV_URL_2=%s\n' "$BUILTIN_IPTV_URL_2" || true
-            [ -n "$BUILTIN_IPTV_URL_3" ] && printf 'BUILTIN_IPTV_URL_3=%s\n' "$BUILTIN_IPTV_URL_3" || true
+            [ -n "$SRC1" ] && printf 'BUILTIN_IPTV_URL_1=%s\n' "$SRC1" || true
+            [ -n "$SRC2" ] && printf 'BUILTIN_IPTV_URL_2=%s\n' "$SRC2" || true
+            [ -n "$SRC3" ] && printf 'BUILTIN_IPTV_URL_3=%s\n' "$SRC3" || true
+            [ -n "${BUILTIN_STALKER_PORTAL:-}" ] && printf 'BUILTIN_STALKER_PORTAL=%s\n' "$BUILTIN_STALKER_PORTAL" || true
+            [ -n "${BUILTIN_STALKER_MAC:-}" ] && printf 'BUILTIN_STALKER_MAC=%s\n' "$BUILTIN_STALKER_MAC" || true
+            printf 'BUILTIN_IPTV_URL=DISABLED\n'
           } > .env
 
       - name: Prepare temporary debug keystore for unit tests only

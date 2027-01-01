@@ -15,8 +15,11 @@ android {
     applicationId = "com.aistudio.nisou4k.qrxwzk"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    // OTA baseline: previous builds were 1 / "1.0". Keep versionCode strictly increasing
+    // for every published GitHub Release; the release workflow derives the manifest and
+    // tag from these two values (tag format v<versionName>-b<versionCode>).
+    versionCode = 2
+    versionName = "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
