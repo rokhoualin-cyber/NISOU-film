@@ -121,6 +121,10 @@ class UpdateCoordinator(
 
     fun dismissUpdateDialog() {
         _state.update { cur ->
+            // Mandatory releases cannot be dismissed through any UI or programmatic path.
+            if (cur.pendingManifest?.mandatory == true) {
+                return@update cur.copy(showUpdateDialog = true, showBanner = false)
+            }
             val keepBanner = cur.stage == UpdateStage.DOWNLOADING ||
                 cur.stage == UpdateStage.VERIFYING ||
                 cur.stage == UpdateStage.READY_TO_INSTALL ||
