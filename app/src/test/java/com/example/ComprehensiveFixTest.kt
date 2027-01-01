@@ -101,6 +101,8 @@ class ComprehensiveFixTest {
             expiresAtEpochMs = System.currentTimeMillis() - 1L
         )
         assertNull(TvPairingPayload.parse(expired.toJson(), allowLoopback = true))
+        val expiredWebLink = "http://127.0.0.1:43127/pair?token=0123456789abcdef0123456789abcdef&exp=${System.currentTimeMillis() - 1L}"
+        assertNull(TvPairingPayload.parse(expiredWebLink, allowLoopback = true))
     }
 
     @Test
