@@ -118,8 +118,12 @@ fun UpdateAvailableDialog(
     }
 
     Dialog(
-        onDismissRequest = { onLater() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = { if (!mandatory) onLater() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !mandatory,
+            dismissOnClickOutside = !mandatory
+        )
     ) {
         Surface(
             color = Color.Transparent,
