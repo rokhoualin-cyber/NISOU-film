@@ -147,6 +147,25 @@ class MergeAndFreeTvTest {
         assertEquals(1, result.seriesCount)
         assertEquals(10, result.skippedDuplicates)
 
+        // Merged rows retain the original subscription so playback resolves against
+        // the correct Xtream/Stalker credentials rather than the synthetic merged entry.
+        val mergedDaoForSources = dbManager.databaseFor(result.mergedSubId).mediaItemDao()
+        val sourceOneMergedId = M3uParser.stableId(
+            result.mergedSubId,
+            "LIVE|https://cdn.example/live/1.m3u8"
+        )
+        val sourceOneMergedItem = mergedDaoForSources.getById(sourceOneMergedId)!!
+        assertEquals(sub1Id, sourceOneMergedItem.sourceSubscriptionId)
+        assertEquals(sub1Id, sourceOneMergedItem.toUi(result.mergedSubId).subscriptionId)
+        val sourceTwoMergedId = M3uParser.stableId(
+            result.mergedSubId,
+            "SERIES|https://cdn.example/series/1"
+        )
+        assertEquals(
+            sub2Id,
+            mergedDaoForSources.getById(sourceTwoMergedId)!!.toUi(result.mergedSubId).subscriptionId
+        )
+
         // Originals must still exist untouched
         val allSubs = masterDb.subscriptionDao().getAllOnce()
         assertEquals(3, allSubs.size)
