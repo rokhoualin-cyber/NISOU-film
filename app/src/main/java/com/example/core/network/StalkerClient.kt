@@ -284,12 +284,12 @@ class StalkerClient(private val httpClient: OkHttpClient) {
      * Resolves a Stalker channel command via type=itv&action=create_link to obtain a fresh
      * tokenized stream URL (required by many Ministra/Stalker panels that return HTTP 456/403 on raw cmd).
      */
-    suspend fun resolvePlayableStreamUrl(
+    suspend fun resolvePlayableStream(
         rawPortalUrl: String,
         rawMacAddress: String,
         rawCmd: String,
         mediaType: MediaType = MediaType.LIVE
-    ): String? = withContext(Dispatchers.IO) {
+    ): ResolvedStalkerStream? = withContext(Dispatchers.IO) {
         val base = NisouHttpClient.validateUrl(rawPortalUrl).getOrNull() ?: return@withContext null
         val cleanMac = NisouHttpClient.normalizeMacAddress(rawMacAddress) ?: return@withContext null
         var resolvedEndpoint: String? = null
@@ -329,7 +329,25 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         val cmd = runCatching {
             JSONObject(body).optJSONObject("js")?.optString("cmd")
         }.getOrNull()?.replace(Regex("^ffrt\\s+|^ffmpeg\\s+"), "")?.trim()
-        cmd?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        val streamUrl = cmd?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            ?: return@withContext null
+
+        // Portal session cookies are sensitive and must never be forwarded to a different host.
+        // The MAG MAC cookie and Bearer token are deliberately excluded from media requests.
+        val portalHost = runCatching { java.net.URL(endpoint).host }.getOrNull()
+        val streamHost = runCatching { java.net.URL(streamUrl).host }.getOrNull()
+        val safeHeaders = if (!portalHost.isNullOrBlank() && portalHost.equals(streamHost, ignoreCase = true)) {
+            val cookieKey = "$portalHost|$cleanMac"
+            val cookies = sessionCookies[cookieKey].orEmpty()
+            cookies.entries
+                .filter { it.key.isNotBlank() }
+                .takeIf { it.isNotEmpty() }
+                ?.let { entries -> mapOf("Cookie" to entries.joinToString("; ") { "${it.key}=${it.value}" }) }
+                .orEmpty()
+        } else {
+            emptyMap()
+        }
+        ResolvedStalkerStream(url = streamUrl, httpHeaders = safeHeaders)
     }
 
     private fun candidateEndpoints(base: String): List<String> {
@@ -652,4 +670,10 @@ data class StalkerSyncResult(
     val itemCount: Int,
     val completedAllPages: Boolean,
     val error: IptvError? = null
+)
+
+
+data class ResolvedStalkerStream(
+    val url: String,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
