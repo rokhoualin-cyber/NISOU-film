@@ -92,6 +92,18 @@ class ComprehensiveFixTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun tvPairing_rejectsExpiredQrPayloadDuringParsing() {
+        val expired = TvPairingPayload(
+            host = "127.0.0.1",
+            port = 43127,
+            token = "0123456789abcdef0123456789abcdef",
+            pin = "483920",
+            expiresAtEpochMs = System.currentTimeMillis() - 1L
+        )
+        assertNull(TvPairingPayload.parse(expired.toJson(), allowLoopback = true))
+    }
+
+    @Test
     fun tvPairing_qrPayloadContainsNoSubscriptionCredentials() {
         val server = TvPairingServer(allowLoopbackForTest = true)
         try {
