@@ -580,10 +580,11 @@ class UpdateSystemRobolectricTest {
             assertEquals("2.0", prompted.latestVersion)
             assertEquals(5, prompted.latestVersionCode)
             assertTrue(prompted.releaseNotes.orEmpty().contains("OTA dialog"))
+            assertTrue(prompted.pendingManifest?.mandatory == true)
 
-            // Pressing "Later" hides dialog cleanly
+            // Mandatory release cannot be dismissed, even if a stale UI invokes dismiss.
             coordinator.dismissUpdateDialog()
-            assertFalse(coordinator.state.value.showUpdateDialog)
+            assertTrue(coordinator.state.value.showUpdateDialog)
             assertFalse(coordinator.state.value.showBanner)
 
             // Pressing "Update Now" downloads and verifies from the GitHub Release asset URL
