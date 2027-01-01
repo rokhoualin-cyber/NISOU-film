@@ -51,7 +51,7 @@ data class TvPairingPayload(
      * Scannable LAN URL for ANY phone camera app (opens the built-in mobile entry form).
      * Never embeds the 6-digit PIN or any subscription credentials.
      */
-    fun toWebPairUrl(): String = "http://$host:$port${TvPairingServer.FORM_PATH}?token=$token"
+    fun toWebPairUrl(): String = "http://$host:$port${TvPairingServer.FORM_PATH}?token=$token&exp=$expiresAtEpochMs"
 
     companion object {
         const val PAIRING_APP_ID = "NISOU4K_PAIR"
