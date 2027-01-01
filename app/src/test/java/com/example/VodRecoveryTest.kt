@@ -106,6 +106,22 @@ class VodRecoveryTest {
     }
 
     @Test
+    fun nextAttemptIndex_supportsBoundedSameUrlUaAndTransportFallbacks() {
+        val originalUrl = "https://panel.test/live/alice/secret/42.ts"
+        val specs = listOf(
+            StreamAttemptSpec(originalUrl, "VLC", StreamTransport.OKHTTP, "primary", true),
+            StreamAttemptSpec(originalUrl, "Smarters", StreamTransport.OKHTTP, "alternate UA", false),
+            StreamAttemptSpec(originalUrl, "TiviMate", StreamTransport.NATIVE_HTTP, "native", false),
+            StreamAttemptSpec(originalUrl, "FFmpeg", StreamTransport.NATIVE_HTTP, "native alt UA", false)
+        )
+        assertEquals(1, Http406VodRecoveryPlanner.nextAttemptIndex(specs, setOf(0)))
+        assertEquals(2, Http406VodRecoveryPlanner.nextAttemptIndex(specs, setOf(0, 1)))
+        assertEquals(3, Http406VodRecoveryPlanner.nextAttemptIndex(specs, setOf(0, 1, 2)))
+        assertNull(Http406VodRecoveryPlanner.nextAttemptIndex(specs, setOf(0, 1, 2, 3)))
+        assertTrue(specs.all { it.url == originalUrl })
+    }
+
+    @Test
     fun cache_persistsAndReordersExactSuccessfulRecipeIncludingUserAgentAndTransport() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences(VodRecoveryCache.PREFS_NAME, Context.MODE_PRIVATE)
