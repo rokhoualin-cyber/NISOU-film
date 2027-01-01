@@ -773,15 +773,15 @@ class NisouPlayerController(
         val isFatalAuthOrTls = isDnsFailure || mapped is IptvError.TlsError ||
             mapped is IptvError.Unauthorized || mapped is IptvError.ConnectionRefused
 
-        // 1) Bounded recovery for HTTP 406 on Xtream movies only. Must run before the generic
-        // compatibility fallback, otherwise generic index++ consumes every planned variant
-        // (including unchanged-extension / unchanged-UA entries) and the dedicated planner never runs.
-        // The first real playback request is the preflight: HEAD is intentionally avoided because
-        // many IPTV panels reject HEAD even when GET works. Live channels and series keep their
-        // existing generic behavior untouched.
-        val isMovie406 = httpCode == 406 && currentItem?.mediaType == MediaType.MOVIE
+        // 1) Bounded recovery for HTTP 406 across every media type. Xtream movies use
+        // extension alternatives; live/series keep their original URL and only vary the
+        // already-planned User-Agent / HTTP transport. This must run before generic fallback
+        // so the bounded 406 attempt counter and attempted-index guard remain authoritative.
+        // The first real playback GET is the preflight: HEAD is intentionally avoided because
+        // many IPTV panels reject HEAD even when GET works.
+        val isPanel406 = httpCode == 406 && currentItem != null
         if (!isFatalAuthOrTls &&
-            isMovie406 &&
+            isPanel406 &&
             http406AttemptsUsed < Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS
         ) {
             val targetItem = currentItem ?: return
@@ -813,7 +813,7 @@ class NisouPlayerController(
 
         // 2) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
         val canSwitchPlan = !isFatalAuthOrTls &&
-            !isMovie406 &&
+            !isPanel406 &&
             attemptIndex + 1 < attemptPlan.size &&
             (
                 (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
