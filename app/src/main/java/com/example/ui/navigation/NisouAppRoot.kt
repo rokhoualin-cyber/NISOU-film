@@ -280,7 +280,7 @@ fun NisouAppRoot(
             },
             onRequestPip = onRequestPip,
             onDiagnoseAccount = { viewModel.diagnosePlaybackAccount(it) },
-            onResolveStreamUrl = { viewModel.resolvePlayableUrl(it) },
+            onResolveStreamUrl = { viewModel.resolvePlayableItem(it) },
             hasPrevious = queueHasPrevious,
             hasNext = queueHasNext,
             onPrevious = { viewModel.navigatePlayQueue(-1) },
