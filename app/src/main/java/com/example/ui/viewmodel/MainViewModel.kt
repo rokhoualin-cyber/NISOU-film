@@ -1218,8 +1218,8 @@ class MainViewModel(
     suspend fun diagnosePlaybackAccount(item: MediaItemUi) =
         container.subscriptionRepository.diagnosePlaybackAccount(item, settings.value)
 
-    suspend fun resolvePlayableUrl(item: MediaItemUi): String =
-        container.subscriptionRepository.resolvePlayableUrl(item, settings.value)
+    suspend fun resolvePlayableItem(item: MediaItemUi): MediaItemUi =
+        container.subscriptionRepository.resolvePlayableItem(item, settings.value)
 
     fun clearCache() = viewModelScope.launch {
         withContext(Dispatchers.IO) {

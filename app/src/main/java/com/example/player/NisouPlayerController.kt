@@ -98,6 +98,8 @@ internal enum class StreamTransport {
     NATIVE_HTTP
 }
 
+private const val STALKER_COOKIE_HOST_HEADER = "X-Nisou-Stalker-Cookie-Host"
+
 internal data class StreamAttemptSpec(
     val url: String,
     val userAgent: String,
@@ -328,7 +330,7 @@ class NisouPlayerController(
     private val settings: UserSettings,
     private val onProgressPersist: (MediaItemUi, positionMs: Long, durationMs: Long) -> Unit,
     private val onDiagnoseAccount: (suspend (MediaItemUi) -> XtreamAccountDiagnostics?)? = null,
-    private val onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null,
+    private val onResolveStreamUrl: (suspend (MediaItemUi) -> MediaItemUi)? = null,
     private val onPlaybackEnded: (() -> Unit)? = null
 ) {
     private val appContext: Context = context.applicationContext
@@ -397,7 +399,20 @@ class NisouPlayerController(
             forceHttp11 = true,
             disableGzip = true,
             allowHttpToHttpsRedirect = true
-        )
+        ).newBuilder()
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val cookieHost = request.header(STALKER_COOKIE_HOST_HEADER)
+                val builder = request.newBuilder().removeHeader(STALKER_COOKIE_HOST_HEADER)
+                // Redirects are checked per network exchange; portal cookies never leave their host.
+                if (!cookieHost.isNullOrBlank() &&
+                    !cookieHost.equals(request.url.host, ignoreCase = true)
+                ) {
+                    builder.removeHeader("Cookie")
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
         activeClients.add(client)
         return client
     }
@@ -901,11 +916,12 @@ class NisouPlayerController(
                     http456AttemptsUsed++
                     delay(Http456RecoveryPlanner.SLOT_RELEASE_DELAY_MS)
                     if (released || currentItem?.id != targetItem.id) return@launch
-                    val freshUrl = runCatching { onResolveStreamUrl.invoke(targetItem) }.getOrNull()
-                    if (!freshUrl.isNullOrBlank()) {
+                    val freshItem = runCatching { onResolveStreamUrl.invoke(targetItem) }.getOrNull()
+                    val freshUrl = freshItem?.streamUrl
+                    if (freshItem != null && !freshUrl.isNullOrBlank()) {
                         resolvedBaseUrl = freshUrl
                         attemptPlan = buildAttemptPlan(
-                            targetItem,
+                            freshItem,
                             freshUrl,
                             settings.streamFormatPreference,
                             settings.playerUserAgentPreset
@@ -914,7 +930,7 @@ class NisouPlayerController(
                         attemptedPlanIndices.clear()
                         val first = attemptPlan.firstOrNull()
                         if (first != null) {
-                            runCatching { prepareAttempt(targetItem, first, resumePos) }
+                            runCatching { prepareAttempt(freshItem, first, resumePos) }
                                 .onFailure { publishInitFailure(it) }
                             return@launch
                         }
@@ -1090,17 +1106,17 @@ class NisouPlayerController(
         val resolver = onResolveStreamUrl
         if (resolver != null) {
             reconnectJob = scope.launch {
-                val resolved = try {
+                val resolvedItem = try {
                     resolver(item)
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
-                    item.streamUrl
+                    item
                 }
                 if (released || currentItem?.id != item.id) return@launch
-                resolvedBaseUrl = resolved
-                val base = resolved.ifBlank { item.streamUrl }
-                runCatching { startWithPlan(item, base, formatOverride, uaOverride) }
+                resolvedBaseUrl = resolvedItem.streamUrl
+                val base = resolvedItem.streamUrl.ifBlank { item.streamUrl }
+                runCatching { startWithPlan(resolvedItem, base, formatOverride, uaOverride) }
                     .onFailure { publishInitFailure(it) }
             }
         } else {
@@ -1154,7 +1170,14 @@ class NisouPlayerController(
         preferredFormat: StreamFormatPreference,
         preferredUa: PlayerUserAgentPreset
     ): List<StreamAttemptSpec> {
-        val extraHeaders = item.httpHeaders.filterKeys { !it.equals("User-Agent", true) }
+        val extraHeaders = item.httpHeaders
+            .filterKeys { !it.equals("User-Agent", true) }
+            .toMutableMap()
+        if (extraHeaders.keys.any { it.equals("Cookie", true) }) {
+            val cookieHost = runCatching { java.net.URL(effectiveUrl).host }.getOrNull()
+            if (!cookieHost.isNullOrBlank()) extraHeaders[STALKER_COOKIE_HOST_HEADER] = cookieHost
+            else extraHeaders.keys.filter { it.equals("Cookie", true) }.forEach(extraHeaders::remove)
+        }
         val playlistUa = item.httpHeaders.entries
             .firstOrNull { it.key.equals("User-Agent", true) }?.value?.takeIf { it.isNotBlank() }
 
@@ -1306,7 +1329,9 @@ class NisouPlayerController(
                 val nativeProps = buildMap<String, String> {
                     put("Accept", "*/*")
                     put("Accept-Encoding", "identity")
-                    putAll(spec.extraHeaders)
+                    putAll(spec.extraHeaders.filterKeys {
+                        !it.equals("Cookie", true) && !it.equals(STALKER_COOKIE_HOST_HEADER, true)
+                    })
                 }
                 DefaultHttpDataSource.Factory()
                     .setUserAgent(spec.userAgent)

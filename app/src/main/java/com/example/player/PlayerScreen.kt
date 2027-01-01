@@ -130,7 +130,7 @@ fun PlayerScreen(
     onPersistProgress: (MediaItemUi, positionMs: Long, durationMs: Long) -> Unit,
     onRequestPip: () -> Unit,
     onDiagnoseAccount: (suspend (MediaItemUi) -> XtreamAccountDiagnostics?)? = null,
-    onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null,
+    onResolveStreamUrl: (suspend (MediaItemUi) -> MediaItemUi)? = null,
     hasPrevious: Boolean = false,
     hasNext: Boolean = false,
     onPrevious: (() -> Unit)? = null,

@@ -896,8 +896,9 @@ class ExampleRobolectricTest {
             assertEquals("News HD", channels.first().title)
             assertEquals(2, channelsCalls.get())
 
-            val resolved = client.resolvePlayableStreamUrl(base, "00:1A:79:11:22:33", "http://stream.test/live/1.ts")
-            assertEquals("http://stream.test/tokenized/1.m3u8", resolved)
+            val resolved = client.resolvePlayableStream(base, "00:1A:79:11:22:33", "http://stream.test/live/1.ts")
+            assertEquals("http://stream.test/tokenized/1.m3u8", resolved?.url)
+            assertEquals(emptyMap<String, String>(), resolved?.httpHeaders)
             assertEquals(2, createLinkCalls.get())
         } finally {
             running.set(false)
