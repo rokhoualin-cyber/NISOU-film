@@ -1,11 +1,11 @@
 {
-  "versionCode": 3,
-  "versionName": "1.1.1",
-  "apkUrl": "https://github.com/rokhoualin-cyber/NISOU-film/releases/download/v1.1.1-b3/nisou4k-1.1.1-b3.apk",
-  "sizeBytes": 31263099,
-  "sha256": "23830bd5b729ed840ca400a442e88fbfbd363a4fb84245af6cd869ea2c7f4225",
+  "versionCode": 4,
+  "versionName": "1.1.2",
+  "apkUrl": "https://github.com/rokhoualin-cyber/NISOU-film/releases/download/v1.1.2-b4/nisou4k-1.1.2-b4.apk",
+  "sizeBytes": 31279623,
+  "sha256": "0d3d85928cc3088f4d7771678f79286d7942fa10761737b2455ac4ad5e65c09d",
   "minSupportedVersionCode": 1,
   "mandatory": true,
-  "publishedAt": "2027-01-01T16:02:32Z",
+  "publishedAt": "2027-01-01T19:45:13Z",
   "releaseNotes": "Stability improvements and fixes for NISOU4K."
 }
