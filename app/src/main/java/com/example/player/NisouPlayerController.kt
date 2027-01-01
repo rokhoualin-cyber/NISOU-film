@@ -98,9 +98,9 @@ internal enum class StreamTransport {
     NATIVE_HTTP
 }
 
-internal private const val STALKER_COOKIE_HOST_HEADER = "X-Nisou-Stalker-Cookie-Host"
+private const val STALKER_COOKIE_HOST_HEADER = "X-Nisou-Stalker-Cookie-Host"
 
-data class StreamAttemptSpec(
+internal data class StreamAttemptSpec(
     val url: String,
     val userAgent: String,
     val transport: StreamTransport,
