@@ -662,12 +662,12 @@ class SubscriptionRepository(
     /**
      * Resolves Stalker channels via create_link when applicable. Returns original URL for Xtream/M3U.
      */
-    suspend fun resolvePlayableUrl(
+    suspend fun resolvePlayableItem(
         item: MediaItemUi,
         settings: UserSettings
-    ): String = withContext(Dispatchers.IO) {
-        val summary = dao.getById(item.subscriptionId)?.toSummary() ?: return@withContext item.streamUrl
-        if (summary.type != ProtocolType.STALKER) return@withContext item.streamUrl
+    ): MediaItemUi = withContext(Dispatchers.IO) {
+        val summary = dao.getById(item.subscriptionId)?.toSummary() ?: return@withContext item
+        if (summary.type != ProtocolType.STALKER) return@withContext item
         val client = NisouHttpClient.create(
             timeoutSeconds = minOf(settings.connectionTimeoutSec, 10),
             customDnsHost = settings.effectiveDnsConfig,
@@ -675,16 +675,20 @@ class SubscriptionRepository(
         )
         try {
             try {
-                StalkerClient(client).resolvePlayableStreamUrl(
+                val resolved = StalkerClient(client).resolvePlayableStream(
                     rawPortalUrl = summary.serverUrl,
                     rawMacAddress = summary.macAddress,
                     rawCmd = item.streamUrl,
                     mediaType = item.mediaType
-                ) ?: item.streamUrl
+                )
+                if (resolved == null) item else item.copy(
+                    streamUrl = resolved.url,
+                    httpHeaders = item.httpHeaders + resolved.httpHeaders
+                )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                item.streamUrl
+                item
             }
         } finally {
             closeTransientClient(client)
