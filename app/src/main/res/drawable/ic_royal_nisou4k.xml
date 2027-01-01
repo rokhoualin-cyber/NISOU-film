@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer double-faceted champagne gold octagonal halo -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M37,16 L71,16 L92,37 L92,71 L71,92 L37,92 L16,71 L16,37 Z"
+        android:strokeColor="#E6C167"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+    <!-- Inner luminous emerald-teal accent ring -->
+    <path
+        android:fillColor="#061228"
+        android:pathData="M40,22 L68,22 L86,40 L86,68 L68,86 L40,86 L22,68 L22,40 Z"
+        android:strokeColor="#2DD4BF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.6" />
+    <!-- Left gold pillar + diagonal of stylized monogram N -->
+    <path
+        android:fillColor="#E6C167"
+        android:pathData="M32,34 L41,34 L56,61 L56,74 L51,74 L39,51 L39,74 L32,74 Z" />
+    <!-- Sculpted platinum highlight edge on diagonal -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M39,34 L42,34 L56,59 L56,64 Z" />
+    <!-- Integrated sleek champagne-gold & platinum play prism -->
+    <path
+        android:fillColor="#F4D88A"
+        android:pathData="M56,34 L80,54 L56,74 L56,63 L67,54 L56,45 Z" />
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M56,45 L67,54 L56,63 Z" />
+</vector>

@@ -405,4 +405,8 @@
     <string name="sub_field_username">Username</string>
     <string name="sub_field_password">Password</string>
     <string name="sub_field_mac">MAC Address</string>
+    <string name="exit_dialog_title">Exit NISOU4K?</string>
+    <string name="exit_dialog_message">Are you sure you want to leave the app?</string>
+    <string name="exit_action_stay">Stay</string>
+    <string name="exit_action_exit">Exit</string>
 </resources>

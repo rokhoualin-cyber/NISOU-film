@@ -196,13 +196,8 @@ fun RoyalAmbientBackdrop(
 }
 
 @Composable
-fun NisouLogoMark(size: Dp = 40.dp) {
-    androidx.compose.foundation.Image(
-        painter = painterResource(R.drawable.ic_royal_nisou4k),
-        contentDescription = "NISOU4K",
-        contentScale = ContentScale.Fit,
-        modifier = Modifier.size(size)
-    )
+fun NisouLogoMark(size: Dp = 40.dp, animated: Boolean = false) {
+    NisouLuxuryAnimatedLogo(size = size, animated = animated)
 }
 
 @Composable

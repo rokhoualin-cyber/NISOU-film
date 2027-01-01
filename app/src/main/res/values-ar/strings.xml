@@ -405,4 +405,8 @@
     <string name="sub_field_username">اسم المستخدم</string>
     <string name="sub_field_password">كلمة المرور</string>
     <string name="sub_field_mac">عنوان MAC</string>
+    <string name="exit_dialog_title">هل تريد الخروج من NISOU4K؟</string>
+    <string name="exit_dialog_message">هل أنت متأكد أنك تريد إغلاق التطبيق؟</string>
+    <string name="exit_action_stay">البقاء</string>
+    <string name="exit_action_exit">خروج</string>
 </resources>

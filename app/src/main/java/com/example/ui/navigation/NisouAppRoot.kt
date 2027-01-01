@@ -1,6 +1,7 @@
 package com.example.ui.navigation
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
@@ -77,6 +78,7 @@ import com.example.R
 import com.example.core.model.AppSection
 import com.example.player.PlayerScreen
 import com.example.ui.components.EpgScheduleDialog
+import com.example.ui.components.ExitConfirmDialog
 import com.example.ui.components.KidsChannelDetailDialog
 import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.NisouBrandWordmark
@@ -180,6 +182,7 @@ fun NisouAppRoot(
 
     var lastVoiceFeedback by remember { mutableStateOf<String?>(null) }
     var railRestoreFocusSignal by remember { mutableIntStateOf(0) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
     val appLayoutDirection = LocalLayoutDirection.current
 
     val voiceRecognizerLauncher = rememberLauncherForActivityResult(
@@ -223,16 +226,21 @@ fun NisouAppRoot(
         }
     }
 
-    BackHandler(
-        enabled = epgDialogState.isOpen || isVaultDialogOpen || selectedKidsChannel != null ||
-            activePlayerItem != null || selectedSeries != null || currentSection != AppSection.HOME
-    ) {
+    BackHandler(enabled = true) {
+        if (showExitConfirmDialog) {
+            showExitConfirmDialog = false
+            return@BackHandler
+        }
         if (epgDialogState.isOpen) {
             viewModel.closeEpgGuide()
             return@BackHandler
         }
         if (isVaultDialogOpen) {
             viewModel.closeVaultDialog()
+            return@BackHandler
+        }
+        if (movieDetail != null && activePlayerItem == null) {
+            viewModel.closeMovieDetail()
             return@BackHandler
         }
         if (selectedKidsChannel != null && activePlayerItem == null) {
@@ -243,11 +251,15 @@ fun NisouAppRoot(
             viewModel.closeSeriesDetail()
             return@BackHandler
         }
-        val returningFromPlayer = activePlayerItem != null
-        viewModel.navigateBack()
-        if (!returningFromPlayer) {
-            railRestoreFocusSignal++
+        if (activePlayerItem != null || currentSection != AppSection.HOME) {
+            val returningFromPlayer = activePlayerItem != null
+            viewModel.navigateBack()
+            if (!returningFromPlayer) {
+                railRestoreFocusSignal++
+            }
+            return@BackHandler
         }
+        showExitConfirmDialog = true
     }
 
     // Fullscreen Video Player takes over cleanly when active
@@ -627,6 +639,17 @@ fun NisouAppRoot(
             onRetry = viewModel::retryUpdateDownload,
             onLater = viewModel::dismissUpdateDialog
         )
+
+        // Luxury Exit Confirmation Dialog (prevents accidental exit on Back press)
+        if (showExitConfirmDialog) {
+            ExitConfirmDialog(
+                onStay = { showExitConfirmDialog = false },
+                onConfirmExit = {
+                    showExitConfirmDialog = false
+                    (context as? Activity)?.finish()
+                }
+            )
+        }
 
         // Series Seasons & Episodes Modal Sheet
         selectedSeries?.let { series ->

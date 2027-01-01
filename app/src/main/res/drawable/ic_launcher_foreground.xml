@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_royal_nisou4k"
+        android:drawable="@drawable/img_nisou_luxury_emblem"
         android:gravity="center" />
 </layer-list>
