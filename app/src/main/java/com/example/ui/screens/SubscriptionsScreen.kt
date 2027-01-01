@@ -123,6 +123,8 @@ private data class ProtocolCardSpec(
 @Composable
 fun SubscriptionsScreen(
     subscriptions: List<SubscriptionSummary>,
+    initialTvPairingJson: String? = null,
+    onPairingLinkConsumed: () -> Unit = {},
     isVerifying: Boolean,
     lastVerification: VerificationStepResult?,
     dnsDiagnosticsBySub: Map<Long, Pair<DnsDiagnosticResult, DnsDiagnosticResult?>> = emptyMap(),
@@ -150,6 +152,13 @@ fun SubscriptionsScreen(
     var deleteConfirmSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var exportQrSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var showImportQr by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialTvPairingJson) {
+        if (initialTvPairingJson != null) {
+            showImportQr = true
+            onPairingLinkConsumed()
+        }
+    }
 
     val qrTileSubtitle = stringResource(R.string.qr_pair_tile_subtitle)
     val protocolTiles = remember(qrTileSubtitle) {
@@ -469,6 +478,7 @@ fun SubscriptionsScreen(
 
     if (showImportQr) {
         QrPairingDialog(
+            initialTvPairingJson = initialTvPairingJson,
             onImported = { payload ->
                 showImportQr = false
                 onSaveAndVerify(
