@@ -121,6 +121,7 @@ fun NisouAppRoot(
     val homeListState = rememberLazyListState()
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val pendingTvPairingJson by viewModel.pendingTvPairingJson.collectAsStateWithLifecycle()
     val subscriptions by viewModel.visibleSubscriptions.collectAsStateWithLifecycle()
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val isVaultDialogOpen by viewModel.isVaultDialogOpen.collectAsStateWithLifecycle()
@@ -323,6 +324,8 @@ fun NisouAppRoot(
                 )
                 AppSection.SUBSCRIPTIONS -> SubscriptionsScreen(
                     subscriptions = subscriptions,
+                    initialTvPairingJson = pendingTvPairingJson,
+                    onPairingLinkConsumed = viewModel::consumePairingLink,
                     isVerifying = isVerifying,
                     lastVerification = lastVerification,
                     dnsDiagnosticsBySub = dnsDiagnosticsBySub,
