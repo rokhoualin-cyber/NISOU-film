@@ -7,6 +7,7 @@ import com.example.core.data.MasterDatabase
 import com.example.core.data.MediaItemEntity
 import com.example.core.data.SubscriptionDatabaseManager
 import com.example.core.data.SubscriptionRepository
+import com.example.core.data.toUi
 import com.example.core.free.FREE_TV_SUB_ID
 import com.example.core.free.FreeChannelsRepository
 import com.example.core.free.FreeTvPack
