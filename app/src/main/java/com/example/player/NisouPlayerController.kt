@@ -1111,16 +1111,30 @@ class NisouPlayerController(
             )
         )
 
-        return plan.distinctBy { "${it.transport}|${it.userAgent}|${it.url}" }
+        val uniquePlan = plan.distinctBy { "${it.transport}|${it.userAgent}|${it.url}" }
+        if (item.mediaType == MediaType.MOVIE) {
+            val savedUrl = runCatching {
+                appContext.getSharedPreferences("vod_recovery_cache", Context.MODE_PRIVATE)
+                    .getString(vodRecoveryCacheKey(item), null)
+            }.getOrNull()
+            val savedIndex = uniquePlan.indexOfFirst { it.url == savedUrl }
+            if (savedIndex > 0) {
+                return listOf(uniquePlan[savedIndex]) + uniquePlan.filterIndexed { index, _ -> index != savedIndex }
+            }
+        }
+        return uniquePlan
     }
+
+    private fun vodRecoveryCacheKey(item: MediaItemUi): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(item.streamUrl.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun cacheSuccessfulVodAttempt(item: MediaItemUi, successfulIndex: Int) {
         runCatching {
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(item.streamUrl.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+            val successfulUrl = attemptPlan.getOrNull(successfulIndex)?.url ?: return
             appContext.getSharedPreferences("vod_recovery_cache", Context.MODE_PRIVATE)
-                .edit().putInt(digest, successfulIndex).apply()
+                .edit().putString(vodRecoveryCacheKey(item), successfulUrl).apply()
         }
     }
 
