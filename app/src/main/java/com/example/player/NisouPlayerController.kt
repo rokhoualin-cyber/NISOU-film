@@ -106,6 +106,31 @@ internal data class StreamAttemptSpec(
     val extraHeaders: Map<String, String> = emptyMap()
 )
 
+
+/** Bounded, Xtream-VOD-only URL variants for panels that reject selected movie containers. */
+internal object Http406VodRecoveryPlanner {
+    const val MAX_FALLBACK_ATTEMPTS = 3
+    private val supportedExtensions = listOf("mp4", "mkv", "m4v", "avi", "ts", "m3u8")
+
+    fun buildCandidates(url: String): List<Pair<String, String>> {
+        val match = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#]+)\\.([a-z0-9]+)(?=([?#]|$))""")
+            .find(url) ?: return listOf(url to "VOD")
+        val prefix = match.groupValues[1]
+        val currentExt = match.groupValues[2].lowercase(Locale.ROOT)
+        val suffixStart = match.range.last + 1
+        val suffix = url.substring(suffixStart)
+        val extensions = (listOf(currentExt) + supportedExtensions).distinct().take(4)
+        return extensions.map { ext ->
+            "$prefix.$ext$suffix" to "VOD · .$ext"
+        }
+    }
+
+    fun nextAttemptIndex(
+        plan: List<StreamAttemptSpec>,
+        attemptedIndices: Set<Int>
+    ): Int? = plan.indices.firstOrNull { it !in attemptedIndices }
+}
+
 /**
  * Pure, testable planner for bounded recovery when an IPTV panel returns HTTP 456 or 458.
  *
@@ -205,6 +230,7 @@ class NisouPlayerController(
     private val triedLabels = mutableListOf<String>()
     private val attemptedPlanIndices = mutableSetOf<Int>()
     private var http456AttemptsUsed = 0
+    private var http406AttemptsUsed = 0
     private var cachedDiagnosticsForLoad: XtreamAccountDiagnostics? = null
     private var diagnosticsCheckedForLoad = false
     private var stalkerReResolvedFor456 = false
@@ -371,6 +397,9 @@ class NisouPlayerController(
                 Player.STATE_READY -> {
                     reconnectAttempts = 0
                     diagJob?.cancel()
+                    if (currentItem?.mediaType == MediaType.MOVIE && attemptIndex > 0) {
+                        cacheSuccessfulVodAttempt(currentItem!!, attemptIndex)
+                    }
                     _playbackState.value = PlaybackUiState.Ready(exoPlayer.isPlaying)
                     _durationMs.value = exoPlayer.duration.coerceAtLeast(0L)
                 }
@@ -663,6 +692,40 @@ class NisouPlayerController(
             return
         }
 
+        // 1a) Bounded recovery for HTTP 406 on Xtream VOD only. Do not alter live or series playback.
+        // The first real playback request is the preflight: HEAD is intentionally avoided because
+        // many IPTV panels reject HEAD even when GET works.
+        if (!isFatalAuthOrTls &&
+            httpCode == 406 &&
+            currentItem?.mediaType == MediaType.MOVIE &&
+            http406AttemptsUsed < Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS
+        ) {
+            val targetItem = currentItem ?: return
+            val nextIdx = Http406VodRecoveryPlanner.nextAttemptIndex(attemptPlan, attemptedPlanIndices)
+            if (nextIdx != null) {
+                http406AttemptsUsed++
+                attemptIndex = nextIdx
+                val nextSpec = attemptPlan[nextIdx]
+                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                _playbackState.value = PlaybackUiState.Reconnecting(
+                    attempt = http406AttemptsUsed,
+                    maxAttempts = Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS,
+                    detailLabel = "HTTP 406 · ${nextSpec.label}"
+                )
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    runCatching { exoPlayer.stop() }
+                    evictAllSockets()
+                    delay(450L)
+                    if (!released && currentItem?.id == targetItem.id) {
+                        runCatching { prepareAttempt(targetItem, nextSpec, resumePos) }
+                            .onFailure { publishInitFailure(it) }
+                    }
+                }
+                return
+            }
+        }
+
         // 1b) Bounded, diagnostic-aware compatibility recovery for HTTP 456 / 458:
         // Many XUI/Xtream panels return 456 purely for container mismatch (.m3u8 vs .ts),
         // rejected User-Agent, or expired Stalker create_link token.
@@ -880,6 +943,7 @@ class NisouPlayerController(
         triedLabels.clear()
         attemptedPlanIndices.clear()
         http456AttemptsUsed = 0
+        http406AttemptsUsed = 0
         cachedDiagnosticsForLoad = null
         diagnosticsCheckedForLoad = false
         stalkerReResolvedFor456 = false
@@ -973,10 +1037,10 @@ class NisouPlayerController(
         val playlistUa = item.httpHeaders.entries
             .firstOrNull { it.key.equals("User-Agent", true) }?.value?.takeIf { it.isNotBlank() }
 
-        val candidates = if (item.mediaType == MediaType.LIVE) {
-            NisouHttpClient.buildLiveStreamCandidates(effectiveUrl, preferredFormat)
-        } else {
-            listOf(effectiveUrl.trim() to "VOD")
+        val candidates = when (item.mediaType) {
+            MediaType.LIVE -> NisouHttpClient.buildLiveStreamCandidates(effectiveUrl, preferredFormat)
+            MediaType.MOVIE -> Http406VodRecoveryPlanner.buildCandidates(effectiveUrl)
+            else -> listOf(effectiveUrl.trim() to "VOD")
         }
 
         val primaryUa = when {
@@ -1048,6 +1112,16 @@ class NisouPlayerController(
         )
 
         return plan.distinctBy { "${it.transport}|${it.userAgent}|${it.url}" }
+    }
+
+    private fun cacheSuccessfulVodAttempt(item: MediaItemUi, successfulIndex: Int) {
+        runCatching {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(item.streamUrl.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            appContext.getSharedPreferences("vod_recovery_cache", Context.MODE_PRIVATE)
+                .edit().putInt(digest, successfulIndex).apply()
+        }
     }
 
     private fun prepareAttempt(item: MediaItemUi, spec: StreamAttemptSpec, resumePositionMs: Long) {
