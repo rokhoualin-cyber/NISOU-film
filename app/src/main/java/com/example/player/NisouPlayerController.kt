@@ -903,7 +903,7 @@ class NisouPlayerController(
                     if (released || currentItem?.id != targetItem.id) return@launch
                     val freshItem = runCatching { onResolveStreamUrl.invoke(targetItem) }.getOrNull()
                     val freshUrl = freshItem?.streamUrl
-                    if (!freshUrl.isNullOrBlank()) {
+                    if (freshItem != null && !freshUrl.isNullOrBlank()) {
                         resolvedBaseUrl = freshUrl
                         attemptPlan = buildAttemptPlan(
                             freshItem,
