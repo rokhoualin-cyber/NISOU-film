@@ -18,8 +18,8 @@ android {
     // OTA baseline: previous builds were 1 / "1.0". Keep versionCode strictly increasing
     // for every published GitHub Release; the release workflow derives the manifest and
     // tag from these two values (tag format v<versionName>-b<versionCode>).
-    versionCode = 3
-    versionName = "1.1.1"
+    versionCode = 4
+    versionName = "1.1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
