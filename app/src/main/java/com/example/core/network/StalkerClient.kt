@@ -17,6 +17,8 @@ import java.net.URLEncoder
  * handshake token acquisition, get_profile validation, and 2-3 channel fast verification.
  */
 class StalkerClient(private val httpClient: OkHttpClient) {
+    // Keep portal-issued PHP/session cookies isolated by host + MAC between handshake and API calls.
+    private val sessionCookies = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, String>>()
 
     suspend fun verifyFast(
         rawPortalUrl: String,
@@ -71,8 +73,19 @@ class StalkerClient(private val httpClient: OkHttpClient) {
 
         // Step 2: Check portal profile to confirm MAC authorization
         val profileUrl = "$resolvedEndpoint?type=stb&action=get_profile&JsHttpRequest=1-xml"
-        val (profileBody, profileErr) = executeStalkerGet(profileUrl, cleanMac, token)
-        if (profileErr is IptvError.Unauthorized || profileErr is IptvError.Forbidden) {
+        var (profileBody, profileErr) = executeStalkerGet(profileUrl, cleanMac, token)
+        // Some portals invalidate the first handshake token before get_profile. Refresh once,
+        // then retry the exact profile request with the newly issued token and session cookies.
+        if (profileErr is IptvError.StalkerTokenFailure) {
+            val (freshToken, refreshErr) = handshake(resolvedEndpoint, cleanMac)
+            if (!freshToken.isNullOrBlank() && refreshErr == null) {
+                token = freshToken
+                val retry = executeStalkerGet(profileUrl, cleanMac, freshToken)
+                profileBody = retry.first
+                profileErr = retry.second
+            }
+        }
+        if (profileErr != null) {
             return@withContext VerificationStepResult(
                 serverReachable = true,
                 httpReachable = true,
@@ -574,19 +587,41 @@ class StalkerClient(private val httpClient: OkHttpClient) {
     ): Pair<String?, IptvError?> {
         return try {
             val encodedMac = URLEncoder.encode(mac, "UTF-8")
+            val cookieKey = "${java.net.URL(url).host.lowercase()}|$mac"
+            val portalCookies = sessionCookies[cookieKey]
+            val cookieHeader = buildList {
+                add("mac=$encodedMac")
+                add("stb_lang=en")
+                add("timezone=UTC")
+                portalCookies?.forEach { (name, value) -> add("$name=$value") }
+            }.joinToString("; ")
             val reqBuilder = Request.Builder()
                 .url(url)
-                .header("Cookie", "mac=$encodedMac; stb_lang=en; timezone=UTC")
+                .header("Cookie", cookieHeader)
                 .header("X-User-Agent", "Model: MAG250; Link: WiFi")
                 .header("Connection", "close")
             if (!token.isNullOrBlank()) {
                 reqBuilder.header("Authorization", "Bearer $token")
             }
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                // Capture session cookies even on 401: the next handshake/profile retry may need them.
+                val savedCookies = sessionCookies.computeIfAbsent(cookieKey) {
+                    java.util.concurrent.ConcurrentHashMap<String, String>()
+                }
+                resp.headers("Set-Cookie").forEach { rawCookie ->
+                    val pair = rawCookie.substringBefore(';').split('=', limit = 2)
+                    if (pair.size == 2 && pair[0].isNotBlank()) {
+                        if (rawCookie.contains("max-age=0", ignoreCase = true)) {
+                            savedCookies.remove(pair[0].trim())
+                        } else {
+                            savedCookies[pair[0].trim()] = pair[1].trim()
+                        }
+                    }
+                }
                 when {
                     resp.code == 401 -> {
                         com.example.core.security.RedactedLogger.logHttpEvent("STALKER", url, resp.code, "Unauthorized MAC/token")
-                        null to IptvError.StalkerTokenFailure("Invalid Stalker token or unauthorized MAC (HTTP 401).")
+                        null to IptvError.StalkerTokenFailure("Invalid Stalker token or unauthorized MAC (HTTP 401).", statusCode = 401)
                     }
                     !resp.isSuccessful -> {
                         val snippet = NisouHttpClient.extractErrorSnippet(resp)
