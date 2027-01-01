@@ -43,7 +43,9 @@ data class MediaItemEntity(
     val isFavorite: Boolean = false,
     val resumePositionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val lastWatchedMs: Long = 0L
+    val lastWatchedMs: Long = 0L,
+    /** Original subscription owning this stream; zero is used by legacy rows. */
+    val sourceSubscriptionId: Long = 0L
 )
 
 @Dao
@@ -81,6 +83,9 @@ interface MediaItemDao {
             }
         }
     }
+
+    @Query("UPDATE media_items SET sourceSubscriptionId = :sourceId WHERE id = :id AND sourceSubscriptionId = 0")
+    suspend fun backfillSourceSubscriptionIfUnset(id: String, sourceId: Long)
 
     @Query("SELECT COUNT(*) FROM media_items WHERE mediaType = :mediaType")
     suspend fun countByType(mediaType: String): Int
@@ -300,7 +305,7 @@ interface MediaItemDao {
     suspend fun clearAll()
 }
 
-@Database(entities = [MediaItemEntity::class], version = 1, exportSchema = false)
+@Database(entities = [MediaItemEntity::class], version = 2, exportSchema = false)
 abstract class SubscriptionMediaDatabase : RoomDatabase() {
     abstract fun mediaItemDao(): MediaItemDao
 }

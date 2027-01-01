@@ -1164,9 +1164,11 @@ class SubscriptionRepository(
                         mergedId,
                         "${entity.mediaType}|$normalizedUrl"
                     )
-                    entity.copy(id = stableMergedId, streamUrl = normalizedUrl)
+                    entity.copy(id = stableMergedId, streamUrl = normalizedUrl, sourceSubscriptionId = source.id)
                 }
                 mergedDao.upsertBatchPreservingUserData(remapped)
+                // Backfill older merged rows once; first source wins for duplicate URLs.
+                remapped.forEach { item -> mergedDao.backfillSourceSubscriptionIfUnset(item.id, source.id) }
                 totalScanned += batch.size
                 offset += batch.size
             }
@@ -1253,7 +1255,7 @@ data class CatalogSyncResult(
 
 fun MediaItemEntity.toUi(subscriptionId: Long): MediaItemUi = MediaItemUi(
     id = id,
-    subscriptionId = subscriptionId,
+    subscriptionId = sourceSubscriptionId.takeIf { it > 0L } ?: subscriptionId,
     title = title,
     streamUrl = streamUrl,
     logoUrl = logoUrl,
@@ -1285,5 +1287,6 @@ fun MediaItemUi.toEntity(): MediaItemEntity = MediaItemEntity(
     isFavorite = isFavorite,
     resumePositionMs = resumePositionMs,
     durationMs = durationMs,
-    lastWatchedMs = lastWatchedMs
+    lastWatchedMs = lastWatchedMs,
+    sourceSubscriptionId = subscriptionId
 )
