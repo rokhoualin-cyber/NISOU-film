@@ -1269,8 +1269,7 @@ fun MediaItemEntity.toUi(subscriptionId: Long): MediaItemUi = MediaItemUi(
     isFavorite = isFavorite,
     resumePositionMs = resumePositionMs,
     durationMs = durationMs,
-    lastWatchedMs = lastWatchedMs,
-    sourceSubscriptionId = sourceSubscriptionId
+    lastWatchedMs = lastWatchedMs
 )
 
 fun MediaItemUi.toEntity(): MediaItemEntity = MediaItemEntity(
