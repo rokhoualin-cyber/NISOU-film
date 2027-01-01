@@ -143,10 +143,11 @@ sealed class IptvError(
         detail ?: "Server returned an empty playlist or response.",
         "No live channels, movies, or series were found. Check if the account has active bouquets."
     )
-    class StalkerTokenFailure(detail: String? = null) : IptvError(
+    class StalkerTokenFailure(detail: String? = null, statusCode: Int? = null) : IptvError(
         "STALKER_TOKEN",
         detail ?: "Invalid Stalker token or handshake failed.",
-        "Verify the portal URL (/c or /server/load.php) and ensure your MAC address is registered."
+        "Verify the portal URL (/c or /server/load.php) and ensure your MAC address is registered.",
+        httpStatusCode = statusCode
     )
     class SessionExpired : IptvError(
         "SESSION_EXPIRED",

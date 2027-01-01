@@ -492,6 +492,68 @@ class ComprehensiveFixTest {
         assertTrue("Loop guard should stop quickly, calls=${pageCalls.get()}", pageCalls.get() <= 3)
     }
 
+    @Test
+    fun stalker401_refreshesHandshakeAndRetainsPortalSessionCookies() = runBlocking {
+        val handshakes = AtomicInteger(0)
+        val profiles = AtomicInteger(0)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val action = request.url.queryParameter("action").orEmpty()
+            val responseCode: Int
+            val body: String
+            val builder = Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .message("Mock")
+            when (action) {
+                "handshake" -> {
+                    val tokenNumber = handshakes.incrementAndGet()
+                    responseCode = 200
+                    body = """{"js":{"token":"token-$tokenNumber"}}"""
+                    builder.addHeader("Set-Cookie", "PHPSESSID=session-$tokenNumber; Path=/; HttpOnly")
+                }
+                "get_profile" -> {
+                    val profileNumber = profiles.incrementAndGet()
+                    val cookie = request.header("Cookie").orEmpty()
+                    if (profileNumber == 1) {
+                        responseCode = 401
+                        body = """{"error":"stale token"}"""
+                    } else {
+                        assertTrue("Expected refreshed session cookie: $cookie", cookie.contains("PHPSESSID=session-2"))
+                        assertEquals("Bearer token-2", request.header("Authorization"))
+                        responseCode = 200
+                        body = """{"js":{"blocked":0}}"""
+                    }
+                }
+                "get_genres" -> {
+                    responseCode = 200
+                    body = """{"js":[]}"""
+                }
+                "get_all_channels" -> {
+                    responseCode = 200
+                    body = """{"js":{"total_items":1,"max_page_items":14,"data":[{"id":"one","name":"Test Channel","cmd":"http://stream.example.com/one.ts"}]}}"""
+                }
+                else -> {
+                    responseCode = 200
+                    body = """{"js":{"data":[]}}"""
+                }
+            }
+            builder.code(responseCode)
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+
+        val result = StalkerClient(client).verifyFast(
+            "http://portal.example.com/c/",
+            "00:1A:79:AA:BB:CC"
+        )
+        assertNull(result.error)
+        assertTrue(result.authValid)
+        assertEquals(1, result.sampleStreamsVerified)
+        assertEquals(2, handshakes.get())
+        assertEquals(2, profiles.get())
+    }
+
     // -------------------------------------------------------------------------
     // 5. Room 8,500+ Items, Sliding-Window Queue Past 8,000, Paging Search > 120
     // -------------------------------------------------------------------------
