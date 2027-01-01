@@ -32,7 +32,18 @@ internal class DefaultSubscriptionSeeder(
             val url = runCatching {
                 BuiltInSubscription.normalizeConfiguredUrl(spec.rawUrl)
             }.getOrDefault("")
-            if (url.isBlank()) null else spec.copy(rawUrl = url)
+            if (url.isBlank()) return@mapNotNull null
+            if (spec.type == ProtocolType.STALKER) {
+                val rawMac = spec.macAddress.trim().trim('"', '\'')
+                if (rawMac.isEmpty() || rawMac.equals("DISABLED", ignoreCase = true)) {
+                    return@mapNotNull null
+                }
+                val cleanMac = com.example.core.network.NisouHttpClient.normalizeMacAddress(rawMac)
+                    ?: return@mapNotNull null
+                spec.copy(rawUrl = url, macAddress = cleanMac)
+            } else {
+                spec.copy(rawUrl = url)
+            }
         }
 
         val seededIds = mutableListOf<Long>()

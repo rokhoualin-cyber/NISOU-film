@@ -86,6 +86,9 @@
     <!-- Settings -->
     <string name="set_language">Langue</string>
     <string name="set_theme">Thème &amp; Arrière-plan</string>
+    <string name="backdrop_royal_sapphire">Saphir Royal</string>
+    <string name="backdrop_grand_cinema">Grand Cinéma</string>
+    <string name="backdrop_emerald_aurora">Aurore Émeraude</string>
     <string name="set_quality">Qualité de lecture</string>
     <string name="set_dns">DNS &amp; Réseau</string>
     <string name="set_player">Paramètres du lecteur</string>
@@ -193,6 +196,7 @@
     <string name="update_action_install">Installer</string>
     <string name="update_action_allow_install">Autoriser</string>
     <string name="update_action_now">Mettre à jour</string>
+    <string name="update_action_open_browser">Ouvrir la page de mise à jour</string>
     <string name="update_action_later">Plus tard</string>
     <string name="update_dialog_title">Nouvelle mise à jour</string>
     <string name="update_dialog_source_note">GitHub Releases officiel • rokhoualin-cyber/NISOU-film</string>
@@ -287,7 +291,7 @@
     <string name="qr_pair_phone_title">Envoyer vers la TV</string>
     <string name="qr_pair_mode_tv">Réception TV</string>
     <string name="qr_pair_mode_phone">Envoi téléphone</string>
-    <string name="qr_pair_tv_hint">Scannez ce code avec NISOU4K sur votre téléphone (même Wi‑Fi). Aucun identifiant d\'abonnement n\'est contenu dans ce QR.</string>
+    <string name="qr_pair_tv_hint">Scannez ce QR avec la caméra du téléphone (ou NISOU4K sur le même Wi‑Fi), saisissez vos identifiants et le PIN à 6 chiffres, puis envoyez vers la TV.</string>
     <string name="qr_pair_tv_pin_label">PIN : %1$s</string>
     <string name="qr_pair_tv_endpoint">LAN : %1$s:%2$d</string>
     <string name="qr_pair_tv_expires">Expire dans %1$s</string>
@@ -319,4 +323,86 @@
     <string name="qr_pair_phone_err_too_large">La charge dépasse la limite de 16 Ko.</string>
     <string name="qr_pair_phone_err_network">Impossible de joindre la TV (%1$s). Vérifiez le Wi‑Fi.</string>
     <string name="qr_pair_builtin_badge">Intégré</string>
+
+    <!-- XMLTV EPG & Reminders -->
+    <string name="epg_button_guide">Guide TV</string>
+    <string name="epg_dialog_title">Guide des programmes (XMLTV)</string>
+    <string name="epg_tab_schedule">Programme</string>
+    <string name="epg_tab_reminders">Rappels</string>
+    <string name="epg_tab_sources">Sources XMLTV</string>
+    <string name="epg_now_badge">EN DIRECT</string>
+    <string name="epg_next_badge">SUIVANT</string>
+    <string name="epg_min_left">%1$d min rest.</string>
+    <string name="epg_no_schedule_title">Aucun guide pour cette chaîne</string>
+    <string name="epg_no_schedule_desc">Synchronisez le flux XMLTV Xtream ou ajoutez une source (.xml / .xml.gz) dans l\'onglet Sources.</string>
+    <string name="epg_no_reminders">Aucun rappel de programme planifié.</string>
+    <string name="epg_lead_label">Rappel :</string>
+    <string name="epg_lead_at_start">Au début</string>
+    <string name="epg_lead_5m">5 min avant</string>
+    <string name="epg_lead_15m">15 min avant</string>
+    <string name="epg_reminder_set">Rappel activé pour « %1$s »</string>
+    <string name="epg_reminder_cancelled">Rappel annulé</string>
+    <string name="epg_reminder_started">Ce programme a déjà commencé</string>
+    <string name="epg_notification_denied">Rappel enregistré, mais les notifications sont désactivées.</string>
+    <string name="epg_notification_channel_name">Rappels de programmes TV</string>
+    <string name="epg_notification_channel_desc">Alertes avant le début de vos émissions TV en direct.</string>
+    <string name="epg_source_add_title">Ajouter une source XMLTV</string>
+    <string name="epg_source_label_hint">Nom (facultatif)</string>
+    <string name="epg_source_url_hint">https://example.com/guide.xml.gz</string>
+    <string name="epg_source_add_button">Ajouter &amp; Synchro</string>
+    <string name="epg_source_sync_now">Synchro</string>
+    <string name="epg_source_sync_all">Synchro XMLTV Xtream</string>
+    <string name="epg_source_auto_badge">Auto Xtream</string>
+    <string name="epg_source_counts">%1$d ch · %2$d prog.</string>
+    <string name="epg_source_empty">Aucune source XMLTV configurée.</string>
+    <string name="epg_reminder_set_action">Activer le rappel</string>
+    <string name="epg_reminder_remove_action">Supprimer le rappel</string>
+    <string name="epg_source_delete_action">Supprimer la source</string>
+
+    <!-- Merge Subscriptions & Free TV Channels -->
+    <string name="sec_free_tv">TV Gratuite</string>
+    <string name="sub_merge_title">Fusionner tous les abonnements</string>
+    <string name="sub_merge_desc">Regroupez %1$d abonnements dans un catalogue unique sans supprimer les originaux. Les doublons sont retirés automatiquement.</string>
+    <string name="sub_merge_button">Fusionner en un seul</string>
+    <string name="sub_merge_refresh_button">Refusionner</string>
+    <string name="sub_merge_progress">Fusion en cours…</string>
+    <string name="sub_merged_title">Catalogue fusionné</string>
+    <string name="sub_merged_badge">FUSIONNÉ</string>
+    <string name="sub_merge_done">%1$d abonnements fusionnés : %2$d directs, %3$d films, %4$d séries (%5$d doublons retirés).</string>
+
+    <string name="free_tv_title">TV Gratuite en Direct</string>
+    <string name="free_tv_subtitle">Chaînes publiques gratuites · Sans abonnement</string>
+    <string name="free_tv_refresh">Actualiser</string>
+    <string name="free_tv_syncing">Chargement des chaînes gratuites…</string>
+    <string name="free_tv_count_badge">%1$d chaînes</string>
+    <string name="free_tv_source_note">Source : iptv-org (FTA)</string>
+    <string name="free_tv_search_hint">Rechercher une chaîne gratuite…</string>
+    <string name="free_tv_live_label">Direct gratuit</string>
+    <string name="free_tv_empty_title">Aucune chaîne gratuite en cache</string>
+    <string name="free_tv_empty_desc">Appuyez sur Actualiser pour charger les chaînes publiques gratuites de ce pack.</string>
+    <string name="free_tv_empty_fav_title">Aucun favori gratuit</string>
+    <string name="free_tv_empty_fav_desc">Appuyez sur le cœur pour enregistrer une chaîne gratuite ici.</string>
+    <string name="free_tv_synced_ok">%1$d chaînes gratuites chargées.</string>
+    <string name="free_tv_pack_arabic">Arabe</string>
+    <string name="free_tv_pack_french">Français</string>
+    <string name="free_tv_pack_sports">Sports</string>
+    <string name="free_tv_pack_news">Infos</string>
+    <string name="free_tv_pack_kids">Enfants</string>
+    <string name="free_tv_pack_documentary">Documentaire</string>
+    <string name="free_tv_pack_entertainment">Divertissement</string>
+    <string name="free_tv_pack_movies">Films</string>
+    <string name="free_tv_pack_all">Monde entier</string>
+
+    <!-- QR TV-to-Phone Entry Form -->
+    <string name="qr_pair_switch_tv">Afficher le QR sur cette TV</string>
+    <string name="qr_pair_switch_phone">Envoyer depuis ce téléphone</string>
+    <string name="qr_pair_flow_step1_tv">1. Scannez le QR affiché sur la TV</string>
+    <string name="qr_pair_flow_step2_enter">2. Saisissez l\'abonnement et envoyez à la TV</string>
+    <string name="qr_pair_mode_enter">Saisir détails</string>
+    <string name="qr_pair_mode_link">QR / Lien</string>
+    <string name="sub_field_name">Nom de l\'abonnement</string>
+    <string name="sub_field_url">URL du serveur / playlist</string>
+    <string name="sub_field_username">Nom d\'utilisateur</string>
+    <string name="sub_field_password">Mot de passe</string>
+    <string name="sub_field_mac">Adresse MAC</string>
 </resources>

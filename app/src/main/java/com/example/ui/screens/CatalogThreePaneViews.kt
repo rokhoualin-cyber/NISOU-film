@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.epg.ChannelEpgSchedule
 import com.example.core.model.AppSection
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
@@ -116,6 +119,8 @@ internal fun TvPreviewPane(
     onRefresh: () -> Unit,
     onOpenPlayer: (MediaItemUi) -> Unit,
     onToggleFavorite: (MediaItemUi) -> Unit,
+    previewEpg: ChannelEpgSchedule? = null,
+    onOpenEpgGuide: ((MediaItemUi) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val bgModel: Any = selectedItem?.logoUrl?.takeIf { it.isNotBlank() } ?: headerArt
@@ -126,7 +131,7 @@ internal fun TvPreviewPane(
                 .clip(RoundedCornerShape(22.dp))
                 .background(
                     Brush.verticalGradient(
-                        listOf(RoyalSurface.copy(alpha = 0.88f), EmeraldAbyss.copy(alpha = 0.92f))
+                        listOf(RoyalSurface.copy(alpha = 0.68f), EmeraldAbyss.copy(alpha = 0.72f))
                     )
                 )
                 .border(1.2.dp, GoldPrimary.copy(alpha = 0.42f), RoundedCornerShape(22.dp))
@@ -346,6 +351,101 @@ internal fun TvPreviewPane(
                             )
                         }
                     }
+                    if (isLive && onOpenEpgGuide != null) {
+                        Surface(
+                            color = RoyalSurfaceElevated,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.dp, GoldPrimary.copy(alpha = 0.55f), CircleShape)
+                                .tvFocusRing(CircleShape)
+                                .clickable { onOpenEpgGuide(selectedItem) }
+                                .testTag("catalog_epg_guide_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = stringResource(R.string.epg_button_guide),
+                                    tint = GoldBright
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLive && previewEpg != null && previewEpg.hasData) {
+                    val nowMs = System.currentTimeMillis()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(RoyalMidnight.copy(alpha = 0.72f))
+                            .border(1.dp, GoldPrimary.copy(alpha = 0.32f), RoundedCornerShape(12.dp))
+                            .clickable(enabled = onOpenEpgGuide != null) {
+                                onOpenEpgGuide?.invoke(selectedItem)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("catalog_preview_epg_card"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        previewEpg.now?.let { nowProg ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.epg_now_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RoyalMidnight,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(GoldPrimary)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                                Text(
+                                    text = nowProg.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SilverBright,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { nowProg.progressAt(nowMs) },
+                                color = EmeraldBright,
+                                trackColor = RoyalSurfaceElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                        }
+                        previewEpg.next?.let { nextProg ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.epg_next_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldBright
+                                )
+                                Text(
+                                    text = nextProg.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SilverPrimary.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -371,7 +471,7 @@ internal fun BouquetsHorizontalBar(
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     Brush.horizontalGradient(
-                        listOf(RoyalDeep.copy(alpha = 0.92f), EmeraldAbyss.copy(alpha = 0.88f))
+                        listOf(RoyalDeep.copy(alpha = 0.70f), EmeraldAbyss.copy(alpha = 0.66f))
                     )
                 )
                 .border(1.dp, GoldPrimary.copy(alpha = 0.38f), RoundedCornerShape(16.dp))
@@ -475,7 +575,7 @@ internal fun BouquetVerticalColumn(
                 .clip(RoundedCornerShape(20.dp))
                 .background(
                     Brush.verticalGradient(
-                        listOf(RoyalDeep.copy(alpha = 0.88f), EmeraldAbyss.copy(alpha = 0.82f))
+                        listOf(RoyalDeep.copy(alpha = 0.68f), EmeraldAbyss.copy(alpha = 0.62f))
                     )
                 )
                 .border(1.dp, SilverHairline, RoundedCornerShape(20.dp))
@@ -591,7 +691,7 @@ internal fun ItemsVerticalColumn(
                 .clip(RoundedCornerShape(20.dp))
                 .background(
                     Brush.verticalGradient(
-                        listOf(RoyalDeep.copy(alpha = 0.86f), RoyalMidnight.copy(alpha = 0.90f))
+                        listOf(RoyalDeep.copy(alpha = 0.66f), RoyalMidnight.copy(alpha = 0.68f))
                     )
                 )
                 .border(1.dp, SilverHairline, RoundedCornerShape(20.dp))
@@ -656,7 +756,7 @@ internal fun ItemsVerticalColumn(
                                     )
                                 } else {
                                     Brush.horizontalGradient(
-                                        listOf(RoyalSurface.copy(alpha = 0.62f), EmeraldDeep.copy(alpha = 0.38f))
+                                        listOf(RoyalSurface.copy(alpha = 0.50f), EmeraldDeep.copy(alpha = 0.34f))
                                     )
                                 }
                             )

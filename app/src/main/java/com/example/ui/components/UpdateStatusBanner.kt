@@ -64,7 +64,8 @@ fun UpdateStatusBanner(
     onInstall: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDownload: () -> Unit = onRetry
 ) {
     AnimatedVisibility(
         visible = state.showBanner && state.stage != UpdateStage.UP_TO_DATE && state.stage != UpdateStage.IDLE,
@@ -182,7 +183,8 @@ fun UpdateStatusBanner(
                     }
                 }
 
-                if (state.stage == UpdateStage.READY_TO_INSTALL ||
+                if (state.stage == UpdateStage.UPDATE_AVAILABLE ||
+                    state.stage == UpdateStage.READY_TO_INSTALL ||
                     state.stage == UpdateStage.PERMISSION_REQUIRED ||
                     state.stage == UpdateStage.FAILED
                 ) {
@@ -191,6 +193,18 @@ fun UpdateStatusBanner(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         when (state.stage) {
+                            UpdateStage.UPDATE_AVAILABLE -> Button(
+                                onClick = onDownload,
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = ObsidianVoid),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .tvFocusRing(RoundedCornerShape(12.dp))
+                                    .testTag("update_banner_download_button")
+                            ) {
+                                Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.update_action_now))
+                            }
                             UpdateStage.READY_TO_INSTALL -> Button(
                                 onClick = onInstall,
                                 colors = ButtonDefaults.buttonColors(containerColor = StatusConnected, contentColor = ObsidianVoid),

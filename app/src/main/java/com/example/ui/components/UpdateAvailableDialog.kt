@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
@@ -45,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +59,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.core.model.UpdateCheckState
 import com.example.core.model.UpdateStage
+import com.example.core.update.UpdateEndpoints
 import com.example.ui.theme.CyanOptical
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.GoldBright
@@ -86,6 +91,7 @@ fun UpdateAvailableDialog(
         return
     }
 
+    val context = LocalContext.current
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(state.stage) {
         if (state.stage == UpdateStage.UPDATE_AVAILABLE ||
@@ -268,7 +274,7 @@ fun UpdateAvailableDialog(
                 // Live Download / Verification progress
                 if (isDownloading || isVerifying) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (isDownloading && state.totalBytes > 0L) {
+                        if (isDownloading && state.totalBytes > 0L && state.downloadedBytes > 0L) {
                             LinearProgressIndicator(
                                 progress = { (state.progressPercent / 100f).coerceIn(0f, 1f) },
                                 color = GoldPrimary,
@@ -296,7 +302,7 @@ fun UpdateAvailableDialog(
                             }
                         } else {
                             LinearProgressIndicator(
-                                color = CyanOptical,
+                                color = if (isVerifying) CyanOptical else GoldPrimary,
                                 trackColor = Color.White.copy(alpha = 0.14f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -312,7 +318,7 @@ fun UpdateAvailableDialog(
                     }
                 }
 
-                // Failure detail box
+                // Failure detail box + safe official browser fallback
                 if (isFailed) {
                     Column(
                         modifier = Modifier
@@ -321,7 +327,7 @@ fun UpdateAvailableDialog(
                             .background(StatusError.copy(alpha = 0.14f))
                             .border(1.dp, StatusError.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                             .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = state.errorDetail ?: state.message,
@@ -333,6 +339,40 @@ fun UpdateAvailableDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = SilverBright.copy(alpha = 0.8f)
                         )
+                        val browserUrl = state.pendingManifest?.apkUrl
+                            ?.takeIf { UpdateEndpoints.isTrustedUrl(it) }
+                            ?: UpdateEndpoints.OFFICIAL_RELEASES_WEB_URL
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(browserUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(RoundedCornerShape(999.dp))
+                                .testTag("update_dialog_open_browser_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                tint = GoldBright,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.update_action_open_browser),
+                                color = GoldBright,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 

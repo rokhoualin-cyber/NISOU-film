@@ -213,9 +213,10 @@ class NisouCoreUnitTest {
 
     @Test
     fun allTwentyRequiredSectionsExist() {
-        assertEquals(21, AppSection.entries.size)
+        assertEquals(22, AppSection.entries.size)
         assertTrue(AppSection.entries.contains(AppSection.KIDS))
         assertTrue(AppSection.entries.contains(AppSection.NISOU_KIDS))
+        assertTrue(AppSection.entries.contains(AppSection.FREE_TV))
     }
 
     @Test
@@ -817,5 +818,92 @@ class NisouCoreUnitTest {
         assertEquals("45m", formatDetailDuration(45 * 60_000L))
         assertEquals("2h 5m", formatDetailDuration(125 * 60_000L))
         assertEquals("1m", formatDetailDuration(1_000L))
+    }
+
+    @Test
+    fun buildLiveStreamCandidates_tsInputTriesHlsImmediatelyInAutoMode() {
+        val autoFromTs = NisouHttpClient.buildLiveStreamCandidates(
+            "http://panel.test:8080/live/alice/secret/12345.ts",
+            com.example.core.model.StreamFormatPreference.AUTO
+        )
+        assertEquals(
+            listOf(
+                "http://panel.test:8080/live/alice/secret/12345.ts",
+                "http://panel.test:8080/live/alice/secret/12345.m3u8",
+                "http://panel.test:8080/alice/secret/12345.ts",
+                "http://panel.test:8080/alice/secret/12345"
+            ),
+            autoFromTs.map { it.first }
+        )
+    }
+
+    @Test
+    fun http456RecoveryPlanner_stopsForBlockedOrFullAndRespectsAllowedFormats() {
+        val blocked = com.example.core.network.XtreamAccountDiagnostics(
+            status = "Expired", activeConnections = 0, maxConnections = 1,
+            expiryEpochMs = null, isTrial = false, allowedOutputFormats = listOf("ts")
+        )
+        val full = com.example.core.network.XtreamAccountDiagnostics(
+            status = "Active", activeConnections = 1, maxConnections = 1,
+            expiryEpochMs = null, isTrial = false, allowedOutputFormats = listOf("m3u8", "ts")
+        )
+        val healthy = com.example.core.network.XtreamAccountDiagnostics(
+            status = "Active", activeConnections = 0, maxConnections = 1,
+            expiryEpochMs = null, isTrial = false, allowedOutputFormats = listOf("ts")
+        )
+        assertTrue(com.example.player.Http456RecoveryPlanner.shouldStopForDiagnostics(blocked))
+        assertTrue(com.example.player.Http456RecoveryPlanner.shouldStopForDiagnostics(full))
+        assertFalse(com.example.player.Http456RecoveryPlanner.shouldStopForDiagnostics(healthy))
+
+        val plan = listOf(
+            com.example.player.StreamAttemptSpec(
+                url = "http://panel.test/live/u/p/1.m3u8",
+                userAgent = NisouHttpClient.PLAYER_FALLBACK_USER_AGENT,
+                transport = com.example.player.StreamTransport.OKHTTP,
+                label = "VLC · HLS",
+                forceMimeType = true
+            ),
+            com.example.player.StreamAttemptSpec(
+                url = "http://panel.test/live/u/p/1.ts",
+                userAgent = NisouHttpClient.PLAYER_ALT_USER_AGENT,
+                transport = com.example.player.StreamTransport.OKHTTP,
+                label = "Smarters · TS",
+                forceMimeType = false
+            ),
+            com.example.player.StreamAttemptSpec(
+                url = "http://panel.test/u/p/1.ts",
+                userAgent = NisouHttpClient.PLAYER_TIVIMATE_USER_AGENT,
+                transport = com.example.player.StreamTransport.NATIVE_HTTP,
+                label = "Native/TiviMate · Root-TS",
+                forceMimeType = false
+            )
+        )
+        // First fallback maximizes diversity: switches container (.m3u8 -> .ts), engine (OkHttp -> Native), and UA (VLC -> TiviMate).
+        assertEquals(
+            2,
+            com.example.player.Http456RecoveryPlanner.nextAttemptIndex(
+                plan = plan,
+                currentIndex = 0,
+                attemptedIndices = setOf(0),
+                allowedOutputFormats = listOf("ts")
+            )
+        )
+        assertEquals(
+            1,
+            com.example.player.Http456RecoveryPlanner.nextAttemptIndex(
+                plan = plan,
+                currentIndex = 2,
+                attemptedIndices = setOf(0, 2),
+                allowedOutputFormats = listOf("ts")
+            )
+        )
+        assertNull(
+            com.example.player.Http456RecoveryPlanner.nextAttemptIndex(
+                plan = plan,
+                currentIndex = 1,
+                attemptedIndices = setOf(0, 2, 1),
+                allowedOutputFormats = listOf("ts")
+            )
+        )
     }
 }

@@ -14,7 +14,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.History
@@ -45,10 +52,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.model.AppLanguage
@@ -62,12 +76,17 @@ import com.example.core.model.UpdateCheckState
 import com.example.core.model.UpdateLogLevel
 import com.example.core.model.UpdateStage
 import com.example.core.model.UserSettings
+import com.example.ui.components.backdropStyleDrawable
 import com.example.ui.components.formatBytesPair
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.CyanOptical
+import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.RoyalMidnight
+import com.example.ui.theme.SilverBright
+import com.example.ui.theme.SilverHairline
 import com.example.ui.theme.StatusConnected
 import com.example.ui.theme.StatusError
 import java.text.SimpleDateFormat
@@ -139,21 +158,81 @@ fun SettingsScreen(
             }
         }
 
-        // Theme & Backdrop
+        // Theme & Cinematic Wallpaper Gallery
         item {
             SettingsCard(title = stringResource(R.string.set_theme)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(BackdropStyle.entries) { style ->
-                        FilterChip(
-                            selected = settings.backdropStyle == style,
-                            onClick = { onBackdropChange(style) },
-                            label = { Text(style.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = GoldPrimary,
-                                selectedLabelColor = ObsidianVoid
-                            ),
-                            modifier = Modifier.height(48.dp)
-                        )
+                        val selected = settings.backdropStyle == style
+                        val thumbRes = backdropStyleDrawable(style)
+                        val previewPainter = if (LocalInspectionMode.current) painterResource(thumbRes) else null
+                        val label = when (style) {
+                            BackdropStyle.OBSIDIAN_GOLD -> stringResource(R.string.backdrop_royal_sapphire)
+                            BackdropStyle.MIDNIGHT_SAPPHIRE -> stringResource(R.string.backdrop_grand_cinema)
+                            BackdropStyle.CINEMA_ONYX -> stringResource(R.string.backdrop_emerald_aurora)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(184.dp)
+                                .height(104.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) GoldBright else SilverHairline,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .tvFocusRing(RoundedCornerShape(16.dp))
+                                .clickable { onBackdropChange(style) }
+                                .testTag("backdrop_card_${style.name.lowercase()}")
+                        ) {
+                            AsyncImage(
+                                model = thumbRes,
+                                contentDescription = label,
+                                placeholder = previewPainter,
+                                error = previewPainter,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                RoyalMidnight.copy(alpha = 0.78f)
+                                            )
+                                        )
+                                    )
+                            )
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(GoldPrimary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = RoyalMidnight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) GoldBright else SilverBright,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -611,9 +690,11 @@ private fun SettingsCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        color = ObsidianSurface.copy(alpha = 0.88f),
+        color = ObsidianSurface.copy(alpha = 0.64f),
         shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SilverHairline, RoundedCornerShape(18.dp))
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(

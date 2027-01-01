@@ -41,6 +41,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.model.ProtocolType
 import com.example.core.network.ImportedSubscriptionPayload
 import com.example.core.network.PhonePairSendResult
 import com.example.core.network.PhonePairingClient
@@ -125,17 +129,20 @@ fun QrPairingDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val isTelevision = remember(context) { isAndroidTvDevice(context) }
+    val defaultTvMode = remember(context) { isAndroidTvDevice(context) }
+    var showTvReceive by remember(defaultTvMode) { mutableStateOf(defaultTvMode) }
 
-    if (isTelevision) {
+    if (showTvReceive) {
         TvReceivePairingDialog(
             onSubscriptionReceived = onImported,
+            onSwitchToPhoneMode = { showTvReceive = false },
             onDismiss = onDismiss
         )
     } else {
         PhoneSendPairingDialog(
             onSaveLocally = onImported,
             onOpenManualEntry = onOpenManualEntry,
+            onSwitchToTvMode = { showTvReceive = true },
             onDismiss = onDismiss
         )
     }
@@ -149,6 +156,7 @@ private fun isAndroidTvDevice(context: Context): Boolean {
 @Composable
 private fun TvReceivePairingDialog(
     onSubscriptionReceived: (ImportedSubscriptionPayload) -> Unit,
+    onSwitchToPhoneMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -212,7 +220,7 @@ private fun TvReceivePairingDialog(
         }
         value = true to null
         val bmp = withContext(Dispatchers.Default) {
-            QrTransferCodec.generateQrBitmap(current.toJson(), 600)
+            QrTransferCodec.generateQrBitmap(current.toWebPairUrl(), 600)
         }
         value = false to bmp
     }
@@ -244,6 +252,18 @@ private fun TvReceivePairingDialog(
                     color = SilverBright.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center
                 )
+                TextButton(
+                    onClick = onSwitchToPhoneMode,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("qr_pair_switch_to_phone_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.qr_pair_switch_phone),
+                        color = EmeraldBright,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
 
                 when {
                     receivedName != null -> {
@@ -447,6 +467,7 @@ private fun TvReceivePairingDialog(
 private fun PhoneSendPairingDialog(
     onSaveLocally: (ImportedSubscriptionPayload) -> Unit,
     onOpenManualEntry: () -> Unit,
+    onSwitchToTvMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -454,6 +475,14 @@ private fun PhoneSendPairingDialog(
     val hasCamera = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     }
+
+    var entryModeManual by remember { mutableStateOf(true) }
+    var subProtocol by remember { mutableStateOf(ProtocolType.XTREAM) }
+    var subName by remember { mutableStateOf("") }
+    var subUrl by remember { mutableStateOf("") }
+    var subUser by remember { mutableStateOf("") }
+    var subPass by remember { mutableStateOf("") }
+    var subMac by remember { mutableStateOf("") }
 
     var subscriptionText by remember { mutableStateOf("") }
     var tvHostPort by remember { mutableStateOf("") }
@@ -489,7 +518,10 @@ private fun PhoneSendPairingDialog(
         if (pairing != null) {
             tvHostPort = "${pairing.host}:${pairing.port}"
             tvToken = pairing.token
-            tvPin = pairing.pin
+            // When scanned from the TV web-form URL, PIN is intentionally omitted so user reads it from TV.
+            if (pairing.pin != "000000" || raw.trimStart().startsWith("{")) {
+                tvPin = pairing.pin
+            }
             errorMsg = null
         } else {
             errorMsg = context.getString(R.string.qr_pair_phone_invalid_tv_qr)
@@ -605,79 +637,24 @@ private fun PhoneSendPairingDialog(
                         color = SilverBright.copy(alpha = 0.85f)
                     )
                 } else {
-                    // STEP 1: Subscription source
-                    Text(
-                        text = stringResource(R.string.qr_pair_phone_step1),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = GoldPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    TextButton(
+                        onClick = onSwitchToTvMode,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("qr_pair_switch_to_tv_button")
                     ) {
-                        if (hasCamera) {
-                            OutlinedButton(
-                                onClick = { startCameraScan(ScanTarget.SUBSCRIPTION_QR) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("qr_pair_scan_sub_button")
-                            ) {
-                                Icon(Icons.Rounded.QrCodeScanner, null, modifier = Modifier.size(16.dp), tint = GoldPrimary)
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.qr_scan_camera), maxLines = 1, overflow = TextOverflow.Ellipsis, color = GoldPrimary)
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                pendingPickTarget = PickTarget.SUBSCRIPTION_IMAGE
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            enabled = !isDecodingImage,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("qr_pair_pick_sub_button")
-                        ) {
-                            Icon(Icons.Rounded.Image, null, modifier = Modifier.size(16.dp), tint = GoldPrimary)
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.qr_pick_image), maxLines = 1, overflow = TextOverflow.Ellipsis, color = GoldPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                if (clip.isNotBlank()) applySubscriptionDecoded(clip)
-                                else errorMsg = context.getString(R.string.qr_clipboard_empty)
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("qr_pair_paste_sub_button")
-                        ) {
-                            Icon(Icons.Rounded.ContentPaste, contentDescription = stringResource(R.string.action_paste), modifier = Modifier.size(16.dp), tint = GoldPrimary)
-                        }
+                        Icon(Icons.Rounded.Tv, null, modifier = Modifier.size(16.dp), tint = EmeraldBright)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.qr_pair_switch_tv),
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
 
-                    OutlinedTextField(
-                        value = subscriptionText,
-                        onValueChange = {
-                            subscriptionText = it
-                            errorMsg = null
-                            showManualFallback = false
-                        },
-                        label = { Text(stringResource(R.string.qr_paste_label)) },
-                        maxLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("qr_pair_sub_input")
-                    )
-
-                    Spacer(Modifier.height(2.dp))
-
-                    // STEP 2: TV Pairing target
+                    // STEP 1: Scan TV pairing QR
                     Text(
-                        text = stringResource(R.string.qr_pair_phone_step2),
+                        text = stringResource(R.string.qr_pair_flow_step1_tv),
                         style = MaterialTheme.typography.labelLarge,
                         color = GoldPrimary,
                         fontWeight = FontWeight.Bold
@@ -739,6 +716,164 @@ private fun PhoneSendPairingDialog(
                             label = { Text(stringResource(R.string.qr_pair_phone_tv_pin)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("qr_pair_pin_input")
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    // STEP 2: Enter subscription credentials (default) OR paste/scan QR link
+                    Text(
+                        text = stringResource(R.string.qr_pair_flow_step2_enter),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = GoldPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = entryModeManual,
+                            onClick = { entryModeManual = true; errorMsg = null },
+                            label = { Text(stringResource(R.string.qr_pair_mode_enter), maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = RoyalMidnight
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("qr_pair_mode_manual")
+                        )
+                        FilterChip(
+                            selected = !entryModeManual,
+                            onClick = { entryModeManual = false; errorMsg = null },
+                            label = { Text(stringResource(R.string.qr_pair_mode_link), maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = RoyalMidnight
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("qr_pair_mode_link")
+                        )
+                    }
+
+                    if (entryModeManual) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                ProtocolType.XTREAM to "Xtream",
+                                ProtocolType.M3U to "M3U",
+                                ProtocolType.M3U8 to "M3U8",
+                                ProtocolType.STALKER to "MAG"
+                            ).forEach { (proto, label) ->
+                                FilterChip(
+                                    selected = subProtocol == proto,
+                                    onClick = { subProtocol = proto; errorMsg = null },
+                                    label = { Text(label, maxLines = 1) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("qr_pair_proto_${proto.name.lowercase()}")
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = subName,
+                            onValueChange = { subName = it; errorMsg = null },
+                            label = { Text(stringResource(R.string.sub_field_name)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("qr_pair_name_input")
+                        )
+                        OutlinedTextField(
+                            value = subUrl,
+                            onValueChange = { subUrl = it; errorMsg = null },
+                            label = { Text(stringResource(R.string.sub_field_url)) },
+                            placeholder = { Text("http://example.com:8080") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("qr_pair_url_input")
+                        )
+                        if (subProtocol == ProtocolType.XTREAM) {
+                            OutlinedTextField(
+                                value = subUser,
+                                onValueChange = { subUser = it; errorMsg = null },
+                                label = { Text(stringResource(R.string.sub_field_username)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("qr_pair_user_input")
+                            )
+                            OutlinedTextField(
+                                value = subPass,
+                                onValueChange = { subPass = it; errorMsg = null },
+                                label = { Text(stringResource(R.string.sub_field_password)) },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("qr_pair_pass_input")
+                            )
+                        } else if (subProtocol == ProtocolType.STALKER) {
+                            OutlinedTextField(
+                                value = subMac,
+                                onValueChange = { subMac = it; errorMsg = null },
+                                label = { Text(stringResource(R.string.sub_field_mac)) },
+                                placeholder = { Text("00:1A:79:XX:XX:XX") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("qr_pair_mac_input")
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (hasCamera) {
+                                OutlinedButton(
+                                    onClick = { startCameraScan(ScanTarget.SUBSCRIPTION_QR) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("qr_pair_scan_sub_button")
+                                ) {
+                                    Icon(Icons.Rounded.QrCodeScanner, null, modifier = Modifier.size(16.dp), tint = GoldPrimary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.qr_scan_camera), maxLines = 1, overflow = TextOverflow.Ellipsis, color = GoldPrimary)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    pendingPickTarget = PickTarget.SUBSCRIPTION_IMAGE
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                enabled = !isDecodingImage,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("qr_pair_pick_sub_button")
+                            ) {
+                                Icon(Icons.Rounded.Image, null, modifier = Modifier.size(16.dp), tint = GoldPrimary)
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.qr_pick_image), maxLines = 1, overflow = TextOverflow.Ellipsis, color = GoldPrimary)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    if (clip.isNotBlank()) applySubscriptionDecoded(clip)
+                                    else errorMsg = context.getString(R.string.qr_clipboard_empty)
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("qr_pair_paste_sub_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = stringResource(R.string.action_paste), modifier = Modifier.size(16.dp), tint = GoldPrimary)
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = subscriptionText,
+                            onValueChange = {
+                                subscriptionText = it
+                                errorMsg = null
+                                showManualFallback = false
+                            },
+                            label = { Text(stringResource(R.string.qr_paste_label)) },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("qr_pair_sub_input")
                         )
                     }
 
@@ -813,7 +948,19 @@ private fun PhoneSendPairingDialog(
                     onClick = {
                         errorMsg = null
                         successMsg = null
-                        val parsedSub = QrTransferCodec.parseTransferString(subscriptionText)
+                        val rawSub = if (entryModeManual) {
+                            QrTransferCodec.encodePayload(
+                                name = subName.ifBlank { "${subProtocol.label} Subscription" },
+                                type = subProtocol,
+                                serverUrl = subUrl.trim(),
+                                username = subUser.trim(),
+                                password = subPass,
+                                macAddress = subMac.trim()
+                            )
+                        } else {
+                            subscriptionText.trim()
+                        }
+                        val parsedSub = QrTransferCodec.parseTransferString(rawSub)
                         if (parsedSub == null) {
                             errorMsg = context.getString(R.string.qr_pair_phone_unsupported)
                             showManualFallback = true
@@ -825,7 +972,6 @@ private fun PhoneSendPairingDialog(
                             return@Button
                         }
                         isSending = true
-                        val rawSub = subscriptionText.trim()
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 PhonePairingClient.sendSubscription(pairing, rawSub)

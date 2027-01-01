@@ -9,6 +9,14 @@ import com.example.AppContainer
 import com.example.core.data.CATALOG_BOUQUET_ALL
 import com.example.core.data.CATALOG_BOUQUET_FAV
 import com.example.core.data.SectionBouquetsState
+import com.example.core.data.toUi
+import com.example.core.epg.ChannelEpgSchedule
+import com.example.core.epg.EpgDialogState
+import com.example.core.epg.EpgProgrammeUi
+import com.example.core.epg.EpgReminderActionResult
+import com.example.core.epg.EpgReminderUi
+import com.example.core.epg.EpgSourceUi
+import com.example.core.free.FreeTvPack
 import com.example.core.kids.KidsCategory
 import com.example.core.kids.KidsCategoryCount
 import com.example.core.kids.KidsChannelCardUi
@@ -114,6 +122,9 @@ class MainViewModel(
     private val _isVerifying = MutableStateFlow(false)
     val isVerifying: StateFlow<Boolean> = _isVerifying.asStateFlow()
 
+    private val _isMergingSubscriptions = MutableStateFlow(false)
+    val isMergingSubscriptions: StateFlow<Boolean> = _isMergingSubscriptions.asStateFlow()
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = combine(
         _isSyncing,
@@ -206,6 +217,60 @@ class MainViewModel(
 
     private var kidsEpgJob: kotlinx.coroutines.Job? = null
     private var kidsIndexJob: kotlinx.coroutines.Job? = null
+
+    // --- XMLTV EPG & Reminders state ---
+    val epgSources: StateFlow<List<EpgSourceUi>> = container.epgRepository.sources
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val epgReminders: StateFlow<List<EpgReminderUi>> = container.epgRepository.upcomingReminders
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _epgDialogState = MutableStateFlow(EpgDialogState())
+    val epgDialogState: StateFlow<EpgDialogState> = _epgDialogState.asStateFlow()
+
+    private val _previewEpgSchedule = MutableStateFlow<ChannelEpgSchedule?>(null)
+    val previewEpgSchedule: StateFlow<ChannelEpgSchedule?> = _previewEpgSchedule.asStateFlow()
+
+    private var previewEpgJob: kotlinx.coroutines.Job? = null
+    private var dialogEpgJob: kotlinx.coroutines.Job? = null
+
+    // --- Free TV (iptv-org) state ---
+    private val _freeTvPack = MutableStateFlow(FreeTvPack.ARABIC)
+    val freeTvPack: StateFlow<FreeTvPack> = _freeTvPack.asStateFlow()
+
+    private val _freeTvFavoritesOnly = MutableStateFlow(false)
+    val freeTvFavoritesOnly: StateFlow<Boolean> = _freeTvFavoritesOnly.asStateFlow()
+
+    private val _freeTvSearchQuery = MutableStateFlow("")
+    val freeTvSearchQuery: StateFlow<String> = _freeTvSearchQuery.asStateFlow()
+
+    private val _isSyncingFreeTv = MutableStateFlow(false)
+    val isSyncingFreeTv: StateFlow<Boolean> = _isSyncingFreeTv.asStateFlow()
+
+    private val _freeTvError = MutableStateFlow<String?>(null)
+    val freeTvError: StateFlow<String?> = _freeTvError.asStateFlow()
+
+    val freeTvTotalCount: StateFlow<Int> = container.freeChannelsRepository.observeTotalCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val freeTvPackCounts: StateFlow<Map<String, Int>> = container.freeChannelsRepository.observePackCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val freeTvPagedChannels: Flow<PagingData<MediaItemUi>> = combine(
+        _freeTvPack,
+        _freeTvFavoritesOnly,
+        _freeTvSearchQuery
+    ) { pack, favOnly, query ->
+        Triple(pack, favOnly, query)
+    }.flatMapLatest { (pack, favOnly, query) ->
+        container.freeChannelsRepository.pagedChannels(
+            pack = if (favOnly) null else pack,
+            favoritesOnly = favOnly,
+            searchQuery = query
+        )
+    }.cachedIn(viewModelScope)
+
+    private var freeTvSyncJob: kotlinx.coroutines.Job? = null
 
     init {
         // Restore previous section seamlessly after an APK update
@@ -392,6 +457,9 @@ class MainViewModel(
     fun navigateTo(section: AppSection) {
         if (section == AppSection.NISOU_KIDS && kidsStats.value.lastIndexedAtMs == 0L) {
             refreshKidsIndex(silent = true)
+        }
+        if (section == AppSection.FREE_TV && (freeTvPackCounts.value[_freeTvPack.value.sectionTag] ?: 0) == 0) {
+            syncFreeTvPack(_freeTvPack.value, silent = true)
         }
         if (_currentSection.value == section) return
         _selectedCatalogBouquet.value = CATALOG_BOUQUET_ALL
@@ -772,6 +840,83 @@ class MainViewModel(
         }
     }
 
+    fun mergeAllSubscriptions() {
+        if (_isMergingSubscriptions.value) return
+        viewModelScope.launch {
+            _isMergingSubscriptions.value = true
+            try {
+                val res = container.subscriptionRepository.mergeAllSubscriptionsIntoOne(makeActive = true)
+                _statusBanner.value = if (res.sourceCount == 0) {
+                    "No subscriptions available to merge."
+                } else {
+                    getApplication<Application>().getString(
+                        com.example.R.string.sub_merge_done,
+                        res.sourceCount,
+                        res.liveCount,
+                        res.movieCount,
+                        res.seriesCount,
+                        res.skippedDuplicates
+                    )
+                }
+            } catch (t: Throwable) {
+                _statusBanner.value = t.message ?: "Failed to merge subscriptions."
+            } finally {
+                _isMergingSubscriptions.value = false
+            }
+        }
+    }
+
+    // --- Free TV (iptv-org) actions ---
+    fun selectFreeTvPack(pack: FreeTvPack) {
+        _freeTvFavoritesOnly.value = false
+        _freeTvPack.value = pack
+        _freeTvError.value = null
+        if ((freeTvPackCounts.value[pack.sectionTag] ?: 0) == 0) {
+            syncFreeTvPack(pack, silent = true)
+        }
+    }
+
+    fun toggleFreeTvFavoritesOnly() {
+        _freeTvFavoritesOnly.value = !_freeTvFavoritesOnly.value
+    }
+
+    fun setFreeTvSearchQuery(query: String) {
+        _freeTvSearchQuery.value = query
+    }
+
+    fun refreshCurrentFreeTvPack() {
+        syncFreeTvPack(_freeTvPack.value, silent = false)
+    }
+
+    fun toggleFreeTvFavorite(item: MediaItemUi) {
+        viewModelScope.launch {
+            container.freeChannelsRepository.toggleFavorite(item)
+        }
+    }
+
+    private fun syncFreeTvPack(pack: FreeTvPack, silent: Boolean) {
+        freeTvSyncJob?.cancel()
+        freeTvSyncJob = viewModelScope.launch {
+            _isSyncingFreeTv.value = true
+            _freeTvError.value = null
+            try {
+                val res = container.freeChannelsRepository.syncPack(pack, settings.value)
+                if (res.error != null) {
+                    val msg = "${res.error.title} ${res.error.suggestion}"
+                    _freeTvError.value = msg
+                    if (!silent) _statusBanner.value = msg
+                } else if (!silent) {
+                    _statusBanner.value = getApplication<Application>().getString(
+                        com.example.R.string.free_tv_synced_ok,
+                        res.importedCount
+                    )
+                }
+            } finally {
+                _isSyncingFreeTv.value = false
+            }
+        }
+    }
+
     // --- NISOU KIDS actions ---
     fun setKidsCategory(category: KidsCategory) {
         _kidsCategory.value = category
@@ -1115,5 +1260,211 @@ class MainViewModel(
 
     fun clearUpdateLogs() {
         container.updateCoordinator.clearUpdateLogs()
+    }
+
+    // --- XMLTV EPG Schedules, Sources & Reminders ---
+
+    fun loadPreviewEpg(item: MediaItemUi?) {
+        previewEpgJob?.cancel()
+        if (item == null || item.mediaType != MediaType.LIVE) {
+            _previewEpgSchedule.value = null
+            return
+        }
+        previewEpgJob = viewModelScope.launch {
+            val schedule = runCatching {
+                container.epgRepository.getScheduleForChannel(item, limit = 10)
+            }.getOrNull()
+            if (_previewEpgSchedule.value?.channelTitle != item.title || schedule != null) {
+                _previewEpgSchedule.value = schedule
+            }
+        }
+    }
+
+    fun openEpgGuide(channel: MediaItemUi?) {
+        dialogEpgJob?.cancel()
+        val currentLead = _epgDialogState.value.selectedLeadMinutes
+        _epgDialogState.value = EpgDialogState(
+            isOpen = true,
+            targetChannel = channel,
+            schedule = ChannelEpgSchedule(channel?.title.orEmpty()),
+            isLoadingSchedule = channel != null,
+            selectedLeadMinutes = currentLead
+        )
+        if (channel == null) return
+        dialogEpgJob = viewModelScope.launch {
+            val schedule = runCatching {
+                container.epgRepository.getScheduleForChannel(channel)
+            }.getOrDefault(ChannelEpgSchedule(channel.title))
+            _epgDialogState.value = _epgDialogState.value.copy(
+                schedule = schedule,
+                isLoadingSchedule = false
+            )
+        }
+    }
+
+    fun closeEpgGuide() {
+        dialogEpgJob?.cancel()
+        _epgDialogState.value = _epgDialogState.value.copy(isOpen = false, isLoadingSchedule = false)
+    }
+
+    fun setEpgLeadMinutes(minutes: Int) {
+        _epgDialogState.value = _epgDialogState.value.copy(selectedLeadMinutes = minutes.coerceIn(0, 60))
+    }
+
+    fun toggleEpgReminder(
+        channel: MediaItemUi,
+        programme: EpgProgrammeUi,
+        notificationsGranted: Boolean
+    ) {
+        viewModelScope.launch {
+            val lead = _epgDialogState.value.selectedLeadMinutes
+            when (
+                val result = runCatching {
+                    container.epgRepository.toggleReminder(channel, programme, lead)
+                }.getOrNull()
+            ) {
+                is EpgReminderActionResult.Scheduled -> {
+                    _statusBanner.value = if (notificationsGranted) {
+                        getApplication<Application>().getString(
+                            com.example.R.string.epg_reminder_set,
+                            programme.title
+                        )
+                    } else {
+                        getApplication<Application>().getString(
+                            com.example.R.string.epg_notification_denied
+                        )
+                    }
+                }
+                EpgReminderActionResult.Cancelled -> {
+                    _statusBanner.value = getApplication<Application>().getString(
+                        com.example.R.string.epg_reminder_cancelled
+                    )
+                }
+                EpgReminderActionResult.AlreadyStarted -> {
+                    _statusBanner.value = getApplication<Application>().getString(
+                        com.example.R.string.epg_reminder_started
+                    )
+                }
+                null -> Unit
+            }
+        }
+    }
+
+    fun cancelEpgReminder(reminderId: Long) {
+        viewModelScope.launch {
+            runCatching { container.epgRepository.cancelReminder(reminderId) }
+            _statusBanner.value = getApplication<Application>().getString(
+                com.example.R.string.epg_reminder_cancelled
+            )
+        }
+    }
+
+    fun openReminderChannel(reminder: EpgReminderUi) {
+        closeEpgGuide()
+        viewModelScope.launch {
+            val existing = withContext(Dispatchers.IO) {
+                runCatching {
+                    container.dbManager.databaseFor(reminder.subscriptionId)
+                        .mediaItemDao()
+                        .getById(reminder.mediaItemId)
+                        ?.toUi(reminder.subscriptionId)
+                }.getOrNull()
+            }
+            val item = existing ?: MediaItemUi(
+                id = reminder.mediaItemId,
+                subscriptionId = reminder.subscriptionId,
+                title = reminder.channelTitle,
+                streamUrl = reminder.streamUrl,
+                logoUrl = reminder.logoUrl,
+                category = reminder.category,
+                sectionTag = reminder.sectionTag,
+                languageTag = reminder.languageTag,
+                mediaType = MediaType.LIVE
+            )
+            openFromCatalog(item, AppSection.LIVE_TV)
+        }
+    }
+
+    fun addAndSyncEpgSource(label: String, rawUrl: String) {
+        viewModelScope.launch {
+            val added = container.epgRepository.addCustomSource(label, rawUrl)
+            added.onFailure { err ->
+                _statusBanner.value = err.message ?: "Invalid XMLTV URL."
+            }.onSuccess { sourceId ->
+                syncEpgSource(sourceId)
+            }
+        }
+    }
+
+    fun syncEpgSource(sourceId: Long) {
+        viewModelScope.launch {
+            _epgDialogState.value = _epgDialogState.value.copy(isSyncingSourceId = sourceId)
+            val result = container.epgRepository.syncSource(sourceId, settings.value)
+            _epgDialogState.value = _epgDialogState.value.copy(isSyncingSourceId = null)
+            _statusBanner.value = if (result.error == null) {
+                getApplication<Application>().getString(
+                    com.example.R.string.epg_source_counts,
+                    result.channelCount,
+                    result.programCount
+                )
+            } else {
+                result.error
+            }
+            val target = _epgDialogState.value.targetChannel
+            if (target != null && _epgDialogState.value.isOpen) {
+                val refreshed = runCatching { container.epgRepository.getScheduleForChannel(target) }
+                    .getOrDefault(ChannelEpgSchedule(target.title))
+                _epgDialogState.value = _epgDialogState.value.copy(schedule = refreshed)
+            }
+            if (target != null) loadPreviewEpg(target)
+        }
+    }
+
+    fun syncActiveXtreamEpg() {
+        val active = activeSubscription.value
+        if (active == null) {
+            _statusBanner.value = getApplication<Application>().getString(com.example.R.string.epg_no_schedule_desc)
+            return
+        }
+        viewModelScope.launch {
+            val sourceId = container.epgRepository.ensureAutoXtreamSource(active)
+            if (sourceId == null) {
+                _statusBanner.value = getApplication<Application>().getString(
+                    com.example.R.string.epg_no_schedule_desc
+                )
+            } else {
+                syncEpgSource(sourceId)
+            }
+        }
+    }
+
+    fun deleteEpgSource(sourceId: Long) {
+        viewModelScope.launch {
+            runCatching { container.epgRepository.deleteSource(sourceId) }
+            val target = _epgDialogState.value.targetChannel
+            if (target != null) {
+                val refreshed = runCatching { container.epgRepository.getScheduleForChannel(target) }
+                    .getOrDefault(ChannelEpgSchedule(target.title))
+                _epgDialogState.value = _epgDialogState.value.copy(schedule = refreshed)
+                loadPreviewEpg(target)
+            }
+        }
+    }
+
+    fun openChannelFromNotification(subId: Long, itemId: String) {
+        if (subId <= 0L || itemId.isBlank()) return
+        viewModelScope.launch {
+            val item = withContext(Dispatchers.IO) {
+                runCatching {
+                    container.dbManager.databaseFor(subId)
+                        .mediaItemDao()
+                        .getById(itemId)
+                        ?.toUi(subId)
+                }.getOrNull()
+            }
+            if (item != null) {
+                openFromCatalog(item, AppSection.LIVE_TV)
+            }
+        }
     }
 }

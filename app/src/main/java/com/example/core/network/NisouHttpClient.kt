@@ -228,7 +228,11 @@ object NisouHttpClient {
         val ordered = when (preferredFormat) {
             com.example.core.model.StreamFormatPreference.TS -> listOf(liveTs, rootTs, rootRaw, liveHls)
             com.example.core.model.StreamFormatPreference.HLS -> listOf(liveHls, liveTs, rootTs, rootRaw)
-            com.example.core.model.StreamFormatPreference.AUTO -> listOf(trimmed to origTag, liveTs, rootTs, rootRaw, liveHls)
+            com.example.core.model.StreamFormatPreference.AUTO -> if (origTag == "TS") {
+                listOf(trimmed to origTag, liveHls, rootTs, rootRaw)
+            } else {
+                listOf(trimmed to origTag, liveTs, rootTs, rootRaw, liveHls)
+            }
         }
         return ordered.distinctBy { it.first }
     }

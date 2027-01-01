@@ -88,35 +88,50 @@ class ApkUpdateDownloader(
         if (manifest.sizeBytes > 0L && existingBytes > manifest.sizeBytes) {
             partFile.delete()
         }
-        val resumeOffset = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+        var resumeOffset = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+        var restartedAfter416 = false
 
-        val reqBuilder = Request.Builder().url(manifest.apkUrl)
-        if (resumeOffset > 0L) {
-            reqBuilder.header("Range", "bytes=$resumeOffset-")
-        }
+        var lastOutcome: DownloadOutcome = DownloadOutcome.Failed(
+            reason = "Download interrupted.",
+            partialBytes = resumeOffset,
+            canResume = resumeOffset > 0L
+        )
+        for (attempt in 0..1) {
+            val reqBuilder = Request.Builder()
+                .url(manifest.apkUrl)
+                .header("Accept", "*/*")
+                .header("Accept-Encoding", "identity")
+            if (resumeOffset > 0L) {
+                reqBuilder.header("Range", "bytes=$resumeOffset-")
+            }
 
-        return@withContext try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                val code = response.code
-                val isResumed = (code == 206 && resumeOffset > 0L)
+            val outcome = try {
+                client.newCall(reqBuilder.build()).execute().use { response ->
+                    val code = response.code
+                    val isResumed = (code == 206 && resumeOffset > 0L)
 
-                if (code == 416 && resumeOffset > 0L) {
-                    // Server says range is already complete or invalid — reset cleanly once
-                    partFile.delete()
-                    return@withContext DownloadOutcome.Failed(
-                        reason = "Partial download range invalid (HTTP 416). Retry to restart cleanly.",
-                        partialBytes = 0L,
-                        canResume = true
-                    )
-                }
+                    if (code == 416 && resumeOffset > 0L) {
+                        // Server says range is already complete or invalid — reset and restart cleanly once.
+                        partFile.delete()
+                        if (!restartedAfter416) {
+                            restartedAfter416 = true
+                            resumeOffset = 0L
+                            return@use null
+                        }
+                        return@use DownloadOutcome.Failed(
+                            reason = "Partial download range invalid (HTTP 416). Retry to restart cleanly.",
+                            partialBytes = 0L,
+                            canResume = true
+                        )
+                    }
 
-                if (!response.isSuccessful && code != 206) {
-                    return@withContext DownloadOutcome.Failed(
-                        reason = "Update download failed with HTTP $code.",
-                        partialBytes = resumeOffset,
-                        canResume = resumeOffset > 0L
-                    )
-                }
+                    if (!response.isSuccessful && code != 206) {
+                        return@use DownloadOutcome.Failed(
+                            reason = "Update download failed with HTTP $code.",
+                            partialBytes = resumeOffset,
+                            canResume = resumeOffset > 0L
+                        )
+                    }
 
                 val body = response.body ?: return@withContext DownloadOutcome.Failed(
                     reason = "Empty response from update server.",
@@ -204,17 +219,23 @@ class ApkUpdateDownloader(
                     partFile.copyTo(finalFile, overwrite = true)
                     partFile.delete()
                 }
-                onProgress(DownloadProgress(finalFile.length(), finalFile.length(), 100, isResumed))
-                DownloadOutcome.Completed(finalFile, resumed = isResumed)
+                    onProgress(DownloadProgress(finalFile.length(), finalFile.length(), 100, isResumed))
+                    DownloadOutcome.Completed(finalFile, resumed = isResumed)
+                }
+            } catch (t: Throwable) {
+                val saved = if (partFile.exists()) partFile.length() else 0L
+                DownloadOutcome.Failed(
+                    reason = t.message?.takeIf { it.isNotBlank() } ?: "Download interrupted.",
+                    partialBytes = saved,
+                    canResume = saved > 0L
+                )
             }
-        } catch (t: Throwable) {
-            val saved = if (partFile.exists()) partFile.length() else 0L
-            DownloadOutcome.Failed(
-                reason = t.message?.takeIf { it.isNotBlank() } ?: "Download interrupted.",
-                partialBytes = saved,
-                canResume = saved > 0L
-            )
+            if (outcome != null) {
+                lastOutcome = outcome
+                break
+            }
         }
+        lastOutcome
     }
 
     private fun computePercent(downloaded: Long, total: Long): Int {

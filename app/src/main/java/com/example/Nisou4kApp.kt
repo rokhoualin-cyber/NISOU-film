@@ -12,6 +12,8 @@ import com.example.core.data.MediaRepository
 import com.example.core.data.SettingsStore
 import com.example.core.data.SubscriptionDatabaseManager
 import com.example.core.data.SubscriptionRepository
+import com.example.core.epg.EpgDatabase
+import com.example.core.epg.EpgRepository
 import com.example.core.kids.KidsIndexDatabase
 import com.example.core.kids.KidsRepository
 import com.example.core.model.BuiltInSubscription
@@ -51,6 +53,8 @@ class AppContainer(application: Application) {
 
     val mediaRepository = MediaRepository(dbManager)
 
+    val freeChannelsRepository = com.example.core.free.FreeChannelsRepository(dbManager)
+
     val kidsRepository = KidsRepository(
         masterDao = masterDatabase.subscriptionDao(),
         dbManager = dbManager,
@@ -63,6 +67,19 @@ class AppContainer(application: Application) {
         store = privateVaultStore,
         client = privateVaultClient,
         subscriptionRepository = subscriptionRepository
+    )
+
+    val epgDatabase: EpgDatabase = Room.databaseBuilder(
+        application,
+        EpgDatabase::class.java,
+        EpgDatabase.DB_NAME
+    )
+        .fallbackToDestructiveMigration(dropAllTables = true)
+        .build()
+
+    val epgRepository = EpgRepository(
+        context = application,
+        dao = epgDatabase.epgDao()
     )
 
     val updateCoordinator = com.example.core.update.UpdateCoordinator(application)

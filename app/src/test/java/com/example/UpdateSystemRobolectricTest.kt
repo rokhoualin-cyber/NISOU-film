@@ -615,4 +615,78 @@ class UpdateSystemRobolectricTest {
         assertEquals(45_000, downloadClient.readTimeoutMillis)
         assertEquals(0, downloadClient.callTimeoutMillis)
     }
+
+    @Test
+    fun updateEndpoints_acceptsGithubAssetSubdomainsAndRejectsLookalikes() {
+        assertTrue(UpdateEndpoints.isTrustedUrl("https://production-release-assets.githubusercontent.com/123/nisou.apk"))
+        assertTrue(UpdateEndpoints.isTrustedUrl("https://github-releases.githubusercontent.com/123/nisou.apk"))
+        assertTrue(UpdateEndpoints.isTrustedRepoReleaseUrl("https://production-release-assets.githubusercontent.com/123/nisou.apk"))
+        assertFalse(UpdateEndpoints.isTrustedUrl("http://production-release-assets.githubusercontent.com/123/nisou.apk"))
+        assertFalse(UpdateEndpoints.isTrustedUrl("https://evilgithubusercontent.com/123/nisou.apk"))
+        assertFalse(UpdateEndpoints.isTrustedUrl("https://githubusercontent.com.evil.example/123/nisou.apk"))
+        assertFalse(UpdateEndpoints.isTrustedUrl("https://user:pass@raw.githubusercontent.com/rokhoualin-cyber/NISOU-film/main/update/release-manifest.json"))
+    }
+
+    @Test
+    fun downloader_restartsCleanlyFromZeroWhenServerReturnsHttp416() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val payload = "NISOU4K-FRESH-APK-BYTES".toByteArray(Charsets.UTF_8)
+        val requestCount = AtomicInteger(0)
+        val server = ServerSocket(0)
+        val running = AtomicBoolean(true)
+        val thread = Thread {
+            while (running.get()) {
+                try {
+                    val sock = server.accept()
+                    sock.use { s ->
+                        val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
+                        var hasRange = false
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Range:", ignoreCase = true)) hasRange = true
+                        }
+                        requestCount.incrementAndGet()
+                        val out = s.getOutputStream()
+                        if (hasRange) {
+                            out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } else {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.UTF_8))
+                            out.write(payload)
+                            out.flush()
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+
+        val testClient = UpdateEndpoints.createUpdateHttpClient(allowLoopbackForTests = true)
+        val downloader = ApkUpdateDownloader(context, client = testClient, allowLoopbackForTests = true)
+        try {
+            val stalePart = downloader.partialApkFile(99)
+            stalePart.writeBytes(ByteArray(payload.size - 1) { 0x42 })
+            val manifest = com.example.core.model.UpdateManifest(
+                versionCode = 99,
+                versionName = "9.9",
+                apkUrl = "http://127.0.0.1:${server.localPort}/nisou.apk",
+                sha256 = UpdateVerifier.sha256Hex(payload),
+                sizeBytes = payload.size.toLong(),
+                releaseNotes = "416 restart test"
+            )
+
+            val outcome = downloader.downloadResumable(manifest) {}
+            assertTrue("Expected Completed after 416 auto-restart, got $outcome", outcome is DownloadOutcome.Completed)
+            assertEquals(2, requestCount.get())
+            val file = (outcome as DownloadOutcome.Completed).apkFile
+            assertEquals(String(payload, Charsets.UTF_8), String(file.readBytes(), Charsets.UTF_8))
+        } finally {
+            running.set(false)
+            server.close()
+            downloader.cleanupOldApks(null)
+        }
+    }
 }

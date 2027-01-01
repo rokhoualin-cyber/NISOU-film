@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MergeType
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -82,6 +83,7 @@ import com.example.core.model.SubscriptionStatus
 import com.example.core.model.SubscriptionSummary
 import com.example.core.model.VerificationStepResult
 import com.example.core.network.NisouHttpClient
+import com.example.core.data.SubscriptionRepository
 import com.example.core.model.BuiltInSubscription
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.QrExportDialog
@@ -138,7 +140,9 @@ fun SubscriptionsScreen(
     onVerify: (Long) -> Unit,
     onTestDns: (Long) -> Unit = {},
     onActivate: (Long) -> Unit,
-    onDelete: (Long) -> Unit
+    onDelete: (Long) -> Unit,
+    isMerging: Boolean = false,
+    onMergeAll: () -> Unit = {}
 ) {
     var editingSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var presetProtocol by remember { mutableStateOf(ProtocolType.XTREAM) }
@@ -192,7 +196,7 @@ fun SubscriptionsScreen(
                             .clip(RoundedCornerShape(22.dp))
                             .background(
                                 Brush.linearGradient(
-                                    listOf(RoyalSurface.copy(alpha = 0.92f), EmeraldDeep.copy(alpha = 0.85f))
+                                    listOf(RoyalSurface.copy(alpha = 0.68f), EmeraldDeep.copy(alpha = 0.62f))
                                 )
                             )
                             .tvFocusRing(RoundedCornerShape(22.dp), unfocusedBorder = tile.accent.copy(alpha = 0.45f))
@@ -247,7 +251,7 @@ fun SubscriptionsScreen(
             item {
                 val res = lastVerification
                 Surface(
-                    color = RoyalSurface.copy(alpha = 0.92f),
+                    color = RoyalSurface.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -337,11 +341,102 @@ fun SubscriptionsScreen(
                 )
             }
         } else {
+            val sourceSubs = subscriptions.filterNot { SubscriptionRepository.isMerged(it) }
+            if (sourceSubs.size >= 2) {
+                item(key = "merge_all_card") {
+                    val totalLive = sourceSubs.sumOf { it.liveCount }
+                    val totalMovies = sourceSubs.sumOf { it.movieCount }
+                    val totalSeries = sourceSubs.sumOf { it.seriesCount }
+                    val hasMergedAlready = subscriptions.any { SubscriptionRepository.isMerged(it) }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(RoyalSurface.copy(alpha = 0.72f), EmeraldDeep.copy(alpha = 0.68f))
+                                )
+                            )
+                            .border(1.dp, GoldPrimary.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                            .padding(18.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(GoldPrimary.copy(alpha = 0.16f))
+                                        .border(1.dp, GoldPrimary.copy(alpha = 0.7f), RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.MergeType, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(26.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.sub_merge_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SilverBright
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.sub_merge_desc, sourceSubs.size),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EmeraldBright
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CounterChip("LIVE", totalLive, EmeraldGlow, Modifier.weight(1f))
+                                CounterChip("MOVIES", totalMovies, GoldPrimary, Modifier.weight(1f))
+                                CounterChip("SERIES", totalSeries, RoyalHighlight, Modifier.weight(1f))
+                            }
+                            Button(
+                                onClick = onMergeAll,
+                                enabled = !isMerging,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = GoldPrimary,
+                                    contentColor = RoyalMidnight
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("merge_all_subscriptions_button")
+                            ) {
+                                if (isMerging) {
+                                    CircularProgressIndicator(color = RoyalMidnight, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.sub_merge_progress), fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(Icons.Rounded.MergeType, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (hasMergedAlready) R.string.sub_merge_refresh_button
+                                            else R.string.sub_merge_button
+                                        ),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             items(subscriptions, key = { it.id }) { sub ->
                 val isBuiltIn = BuiltInSubscription.isBuiltIn(sub)
+                val isMerged = SubscriptionRepository.isMerged(sub)
                 SubscriptionCommandCard(
                     sub = sub,
                     isBuiltIn = isBuiltIn,
+                    isMerged = isMerged,
                     dnsDiagnostics = dnsDiagnosticsBySub[sub.id],
                     isTestingDns = testingDnsSubId == sub.id,
                     onActivate = { onActivate(sub.id) },
@@ -552,6 +647,7 @@ private fun DnsDiagnosticBox(
 private fun SubscriptionCommandCard(
     sub: SubscriptionSummary,
     isBuiltIn: Boolean = false,
+    isMerged: Boolean = false,
     dnsDiagnostics: Pair<DnsDiagnosticResult, DnsDiagnosticResult?>?,
     isTestingDns: Boolean,
     onActivate: () -> Unit,
@@ -591,7 +687,7 @@ private fun SubscriptionCommandCard(
         SubscriptionStatus.TESTING -> StatusWarning to stringResource(R.string.sub_status_testing)
         SubscriptionStatus.IDLE -> StatusWarning to stringResource(R.string.sub_status_idle)
     }
-    val protoIcon = when (sub.type) {
+    val protoIcon = if (isMerged) Icons.Rounded.MergeType else when (sub.type) {
         ProtocolType.XTREAM -> Icons.Rounded.Dns
         ProtocolType.M3U -> Icons.AutoMirrored.Rounded.PlaylistPlay
         ProtocolType.M3U8 -> Icons.Rounded.Stream
@@ -609,8 +705,8 @@ private fun SubscriptionCommandCard(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        if (sub.isActive && sub.status == SubscriptionStatus.CONNECTED) RoyalSurface else RoyalDeep.copy(alpha = 0.92f),
-                        if (sub.isActive && sub.status == SubscriptionStatus.CONNECTED) EmeraldDeep else EmeraldAbyss
+                        if (sub.isActive && sub.status == SubscriptionStatus.CONNECTED) RoyalSurface.copy(alpha = 0.76f) else RoyalDeep.copy(alpha = 0.68f),
+                        if (sub.isActive && sub.status == SubscriptionStatus.CONNECTED) EmeraldDeep.copy(alpha = 0.72f) else EmeraldAbyss.copy(alpha = 0.66f)
                     )
                 )
             )
@@ -644,14 +740,29 @@ private fun SubscriptionCommandCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = if (isBuiltIn) BuiltInSubscription.subscriptionCardTitle(sub) else sub.name,
+                            text = when {
+                                isMerged -> stringResource(R.string.sub_merged_title)
+                                isBuiltIn -> BuiltInSubscription.subscriptionCardTitle(sub)
+                                else -> sub.name
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = SilverBright,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (isBuiltIn) {
+                        if (isMerged) {
+                            Text(
+                                text = stringResource(R.string.sub_merged_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalMidnight,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(GoldBright)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        } else if (isBuiltIn) {
                             Text(
                                 text = stringResource(R.string.qr_pair_builtin_badge),
                                 style = MaterialTheme.typography.labelSmall,
@@ -687,7 +798,11 @@ private fun SubscriptionCommandCard(
                         }
                     }
                     Text(
-                        text = if (isBuiltIn) "${sub.type.label} · ••••••••" else "${sub.type.label} · ${sub.redactedHost}",
+                        text = when {
+                            isMerged -> sub.redactedHost
+                            isBuiltIn -> "${sub.type.label} · ••••••••"
+                            else -> "${sub.type.label} · ${sub.redactedHost}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = EmeraldBright,
                         maxLines = 1,
@@ -768,34 +883,36 @@ private fun SubscriptionCommandCard(
                 }
             }
 
-            // Primary actions row: Test DNS + Reconnect (+ Activate if not selected)
+            // Primary actions row: Test DNS (hidden on merged) + Reconnect / Re-merge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = onTestDns,
-                    enabled = !isTestingDns,
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("test_dns_button_${sub.id}")
-                ) {
-                    if (isTestingDns) {
-                        CircularProgressIndicator(color = GoldPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Dns, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = stringResource(R.string.action_test_dns),
-                            color = EmeraldBright,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                if (!isMerged) {
+                    OutlinedButton(
+                        onClick = onTestDns,
+                        enabled = !isTestingDns,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("test_dns_button_${sub.id}")
+                    ) {
+                        if (isTestingDns) {
+                            CircularProgressIndicator(color = GoldPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Dns, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(R.string.action_test_dns),
+                                color = EmeraldBright,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 Button(
@@ -809,7 +926,10 @@ private fun SubscriptionCommandCard(
                         .testTag("reconnect_button_${sub.id}")
                 ) {
                     Text(
-                        text = stringResource(R.string.action_reconnect),
+                        text = stringResource(
+                            if (isMerged) R.string.sub_merge_refresh_button
+                            else R.string.action_reconnect
+                        ),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -833,7 +953,7 @@ private fun SubscriptionCommandCard(
                     Spacer(Modifier.width(8.dp))
                 }
                 Row {
-                    if (!isBuiltIn) {
+                    if (!isBuiltIn && !isMerged) {
                         IconButton(onClick = onExportQr) {
                             Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.action_export_qr), tint = SilverBright)
                         }

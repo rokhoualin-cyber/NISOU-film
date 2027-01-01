@@ -401,7 +401,11 @@ fun PlayerScreen(
                             true
                         }
                         KeyEvent.KEYCODE_BACK -> {
-                            onClose()
+                            when {
+                                activeTrackDialog != null -> activeTrackDialog = null
+                                showSliders -> showSliders = false
+                                else -> onClose()
+                            }
                             true
                         }
                         else -> false

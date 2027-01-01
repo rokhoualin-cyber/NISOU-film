@@ -201,6 +201,7 @@ class KidsRepository(
         val matchedSubIds = mutableSetOf<Long>()
 
         for (sub in subscriptions) {
+            if (com.example.core.data.SubscriptionRepository.isMergedEntity(sub)) continue
             val mediaDao = dbManager.databaseFor(sub.id).mediaItemDao()
             var offset = 0
             while (true) {

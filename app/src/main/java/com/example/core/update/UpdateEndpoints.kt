@@ -21,6 +21,9 @@ object UpdateEndpoints {
     const val OFFICIAL_REMOTE_CONFIG_URL =
         "https://raw.githubusercontent.com/$REPO_SLUG/$REPO_BRANCH/update/remote-config.json"
 
+    const val OFFICIAL_RELEASES_WEB_URL =
+        "https://github.com/$REPO_SLUG/releases/latest"
+
     const val MAX_MANIFEST_BYTES = 128L * 1024L
     const val MAX_REMOTE_CONFIG_BYTES = 64L * 1024L
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
@@ -30,8 +33,16 @@ object UpdateEndpoints {
         "api.github.com",
         "github.com",
         "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com"
+        "release-assets.githubusercontent.com",
+        "production-release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com"
     )
+
+    private fun isTrustedGithubAssetHost(host: String): Boolean {
+        if (host in TRUSTED_HOSTS) return true
+        // Allow official GitHub release CDN subdomains (never lookalike suffixes like evilgithubusercontent.com).
+        return host.endsWith(".githubusercontent.com") && host.count { it == '.' } >= 2
+    }
 
     fun isTrustedUrl(rawUrl: String, allowLoopbackForTests: Boolean = false): Boolean {
         val trimmed = rawUrl.trim()
@@ -47,7 +58,7 @@ object UpdateEndpoints {
         }
         if (scheme != "https") return false
         if (uri.userInfo != null) return false
-        return host in TRUSTED_HOSTS
+        return isTrustedGithubAssetHost(host)
     }
 
     /**
@@ -59,18 +70,17 @@ object UpdateEndpoints {
         val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
         if (allowLoopbackForTests && (host == "127.0.0.1" || host == "localhost")) return true
         val path = uri.path.orEmpty()
-        return when (host) {
-            "github.com" -> path.startsWith("/$REPO_SLUG/releases/", ignoreCase = true)
-            "raw.githubusercontent.com" -> path.startsWith("/$REPO_SLUG/", ignoreCase = true)
-            "api.github.com" -> path.startsWith("/repos/$REPO_SLUG/releases", ignoreCase = true)
-            "objects.githubusercontent.com",
-            "release-assets.githubusercontent.com" -> true
+        return when {
+            host == "github.com" -> path.startsWith("/$REPO_SLUG/releases/", ignoreCase = true)
+            host == "raw.githubusercontent.com" -> path.startsWith("/$REPO_SLUG/", ignoreCase = true)
+            host == "api.github.com" -> path.startsWith("/repos/$REPO_SLUG/releases", ignoreCase = true)
+            host.endsWith(".githubusercontent.com") -> true
             else -> false
         }
     }
 
     /**
-     * Strict TLS OkHttp client that validates every redirect hop against [TRUSTED_HOSTS]
+     * Strict TLS OkHttp client that validates every redirect hop against trusted GitHub hosts
      * and never downgrades HTTPS to HTTP.
      */
     fun createUpdateHttpClient(
@@ -87,13 +97,17 @@ object UpdateEndpoints {
             .followRedirects(false)
             .followSslRedirects(false)
             .addInterceptor { chain ->
-                var req = chain.request().newBuilder()
+                val incoming = chain.request()
+                val baseBuilder = incoming.newBuilder()
                     .header("User-Agent", "NISOU4K-Updater/1.0")
-                    .header("Accept", "*/*")
-                    .build()
+                    .header("Accept", incoming.header("Accept") ?: "*/*")
+                if (incoming.header("Accept-Encoding") == null) {
+                    baseBuilder.header("Accept-Encoding", "identity")
+                }
+                var req = baseBuilder.build()
                 var response = chain.proceed(req)
                 var hops = 0
-                while (hops < 4 && isRedirect(response.code)) {
+                while (hops < 6 && isRedirect(response.code)) {
                     val loc = response.header("Location")?.trim() ?: break
                     val target = req.url.resolve(loc)?.toString() ?: break
                     if (!isTrustedUrl(target, allowLoopbackForTests)) {
@@ -101,7 +115,12 @@ object UpdateEndpoints {
                         throw SecurityException("Blocked redirect to untrusted update host.")
                     }
                     response.close()
-                    req = req.newBuilder().url(target).build()
+                    val nextBuilder = req.newBuilder().url(target)
+                    // Drop Authorization if redirecting across hosts; preserve Range for resumable APK downloads.
+                    if (!req.url.host.equals(req.url.resolve(loc)?.host, ignoreCase = true)) {
+                        nextBuilder.removeHeader("Authorization")
+                    }
+                    req = nextBuilder.build()
                     response = chain.proceed(req)
                     hops++
                 }

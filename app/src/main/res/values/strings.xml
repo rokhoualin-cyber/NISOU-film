@@ -86,6 +86,9 @@
     <!-- Settings -->
     <string name="set_language">Language</string>
     <string name="set_theme">Theme &amp; Backdrop</string>
+    <string name="backdrop_royal_sapphire">Royal Sapphire</string>
+    <string name="backdrop_grand_cinema">Grand Cinema</string>
+    <string name="backdrop_emerald_aurora">Emerald Aurora</string>
     <string name="set_quality">Playback Quality</string>
     <string name="set_dns">DNS &amp; Network</string>
     <string name="set_player">Player Settings</string>
@@ -193,6 +196,7 @@
     <string name="update_action_install">Install Update</string>
     <string name="update_action_allow_install">Allow Install</string>
     <string name="update_action_now">Update Now</string>
+    <string name="update_action_open_browser">Open Release Page</string>
     <string name="update_action_later">Later</string>
     <string name="update_dialog_title">New Update Available</string>
     <string name="update_dialog_source_note">Official GitHub Releases • rokhoualin-cyber/NISOU-film</string>
@@ -287,7 +291,7 @@
     <string name="qr_pair_phone_title">Send to TV</string>
     <string name="qr_pair_mode_tv">TV Receive</string>
     <string name="qr_pair_mode_phone">Phone Send</string>
-    <string name="qr_pair_tv_hint">Scan this pairing code from NISOU4K on your phone (same Wi‑Fi). No subscription credentials are stored in this QR code.</string>
+    <string name="qr_pair_tv_hint">Scan this QR with your phone camera (or NISOU4K app on same Wi‑Fi), enter your subscription details and 6-digit PIN, then tap Send to TV.</string>
     <string name="qr_pair_tv_pin_label">PIN: %1$s</string>
     <string name="qr_pair_tv_endpoint">LAN: %1$s:%2$d</string>
     <string name="qr_pair_tv_expires">Expires in %1$s</string>
@@ -319,4 +323,86 @@
     <string name="qr_pair_phone_err_too_large">Subscription payload exceeds 16 KB limit.</string>
     <string name="qr_pair_phone_err_network">Could not reach TV (%1$s). Check Wi‑Fi and try again.</string>
     <string name="qr_pair_builtin_badge">Built-in</string>
+
+    <!-- XMLTV EPG & Reminders -->
+    <string name="epg_button_guide">EPG Guide</string>
+    <string name="epg_dialog_title">TV Guide (XMLTV)</string>
+    <string name="epg_tab_schedule">Schedule</string>
+    <string name="epg_tab_reminders">Reminders</string>
+    <string name="epg_tab_sources">XMLTV Sources</string>
+    <string name="epg_now_badge">NOW</string>
+    <string name="epg_next_badge">NEXT</string>
+    <string name="epg_min_left">%1$d min left</string>
+    <string name="epg_no_schedule_title">No guide data for this channel</string>
+    <string name="epg_no_schedule_desc">Sync your Xtream XMLTV feed or add an XMLTV (.xml / .xml.gz) source in the Sources tab.</string>
+    <string name="epg_no_reminders">No program reminders scheduled yet.</string>
+    <string name="epg_lead_label">Remind me:</string>
+    <string name="epg_lead_at_start">At start</string>
+    <string name="epg_lead_5m">5 min before</string>
+    <string name="epg_lead_15m">15 min before</string>
+    <string name="epg_reminder_set">Reminder set for \"%1$s\"</string>
+    <string name="epg_reminder_cancelled">Reminder cancelled</string>
+    <string name="epg_reminder_started">This program has already started</string>
+    <string name="epg_notification_denied">Reminder saved, but notification permission is disabled.</string>
+    <string name="epg_notification_channel_name">TV Program Reminders</string>
+    <string name="epg_notification_channel_desc">Alerts before your scheduled live TV programs begin.</string>
+    <string name="epg_source_add_title">Add XMLTV Source</string>
+    <string name="epg_source_label_hint">Source name (optional)</string>
+    <string name="epg_source_url_hint">https://example.com/guide.xml.gz</string>
+    <string name="epg_source_add_button">Add &amp; Sync</string>
+    <string name="epg_source_sync_now">Sync</string>
+    <string name="epg_source_sync_all">Sync Xtream XMLTV</string>
+    <string name="epg_source_auto_badge">Auto Xtream</string>
+    <string name="epg_source_counts">%1$d ch · %2$d programs</string>
+    <string name="epg_source_empty">No XMLTV sources added yet.</string>
+    <string name="epg_reminder_set_action">Set reminder</string>
+    <string name="epg_reminder_remove_action">Remove reminder</string>
+    <string name="epg_source_delete_action">Delete source</string>
+
+    <!-- Merge Subscriptions & Free TV Channels -->
+    <string name="sec_free_tv">Free TV</string>
+    <string name="sub_merge_title">Merge All Subscriptions</string>
+    <string name="sub_merge_desc">Combine %1$d subscriptions into one unified catalog without deleting originals. Duplicates are removed automatically.</string>
+    <string name="sub_merge_button">Merge Into One</string>
+    <string name="sub_merge_refresh_button">Re-merge All</string>
+    <string name="sub_merge_progress">Merging subscriptions…</string>
+    <string name="sub_merged_title">Merged Catalog</string>
+    <string name="sub_merged_badge">MERGED</string>
+    <string name="sub_merge_done">Merged %1$d subscriptions: %2$d live, %3$d movies, %4$d series (%5$d duplicates removed).</string>
+
+    <string name="free_tv_title">Free Live TV</string>
+    <string name="free_tv_subtitle">Public free-to-air channels · No subscription needed</string>
+    <string name="free_tv_refresh">Refresh</string>
+    <string name="free_tv_syncing">Loading free channels…</string>
+    <string name="free_tv_count_badge">%1$d channels</string>
+    <string name="free_tv_source_note">Source: iptv-org (FTA)</string>
+    <string name="free_tv_search_hint">Search free channels…</string>
+    <string name="free_tv_live_label">Free Live TV</string>
+    <string name="free_tv_empty_title">No free channels cached yet</string>
+    <string name="free_tv_empty_desc">Tap Refresh to load publicly available free-to-air channels for this pack.</string>
+    <string name="free_tv_empty_fav_title">No favorite free channels</string>
+    <string name="free_tv_empty_fav_desc">Tap the heart icon on any free channel to save it here.</string>
+    <string name="free_tv_synced_ok">Loaded %1$d free channels.</string>
+    <string name="free_tv_pack_arabic">Arabic</string>
+    <string name="free_tv_pack_french">French</string>
+    <string name="free_tv_pack_sports">Sports</string>
+    <string name="free_tv_pack_news">News</string>
+    <string name="free_tv_pack_kids">Kids</string>
+    <string name="free_tv_pack_documentary">Documentary</string>
+    <string name="free_tv_pack_entertainment">Entertainment</string>
+    <string name="free_tv_pack_movies">Movies</string>
+    <string name="free_tv_pack_all">All World</string>
+
+    <!-- QR TV-to-Phone Entry Form -->
+    <string name="qr_pair_switch_tv">Show QR on this TV instead</string>
+    <string name="qr_pair_switch_phone">Send from this phone instead</string>
+    <string name="qr_pair_flow_step1_tv">1. Scan the QR code shown on your TV</string>
+    <string name="qr_pair_flow_step2_enter">2. Enter subscription details &amp; send to TV</string>
+    <string name="qr_pair_mode_enter">Enter Details</string>
+    <string name="qr_pair_mode_link">QR / Link</string>
+    <string name="sub_field_name">Subscription Name</string>
+    <string name="sub_field_url">Server / Playlist URL</string>
+    <string name="sub_field_username">Username</string>
+    <string name="sub_field_password">Password</string>
+    <string name="sub_field_mac">MAC Address</string>
 </resources>

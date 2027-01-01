@@ -131,6 +131,27 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_items WHERE mediaType = :type AND (:category = '' OR TRIM(category) = :category) AND (:favoritesOnly = 0 OR isFavorite = 1) ORDER BY isFavorite DESC, title ASC")
     fun pagingByMediaTypeFiltered(type: String, category: String, favoritesOnly: Boolean): PagingSource<Int, MediaItemEntity>
 
+    @Query("SELECT COUNT(*) FROM media_items")
+    fun observeTotalCount(): Flow<Int>
+
+    @Query("SELECT sectionTag AS category, COUNT(*) AS itemCount FROM media_items GROUP BY sectionTag")
+    fun observeCountsBySection(): Flow<List<CategoryCountRow>>
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE (:section = '' OR sectionTag = :section)
+          AND (:favoritesOnly = 0 OR isFavorite = 1)
+          AND (:query = '' OR title LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%')
+        ORDER BY isFavorite DESC, title ASC
+        """
+    )
+    fun pagingFreeChannels(
+        section: String,
+        favoritesOnly: Boolean,
+        query: String
+    ): PagingSource<Int, MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE languageTag = :lang ORDER BY isFavorite DESC, title ASC")
     fun pagingByLanguage(lang: String): PagingSource<Int, MediaItemEntity>
 

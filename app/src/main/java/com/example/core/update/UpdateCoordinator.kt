@@ -52,6 +52,7 @@ class UpdateCoordinator(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val checkMutex = Mutex()
+    private val downloadMutex = Mutex()
     private val networkCallbackRegistered = AtomicBoolean(false)
     @Volatile
     private var autoUpdateActive = true
@@ -332,12 +333,32 @@ class UpdateCoordinator(
     suspend fun startPendingUpdateDownload(
         customVerifier: ((File, UpdateManifest) -> UpdateVerificationResult)? = null
     ) {
-        val pending = _state.value.pendingManifest ?: return
-        if (!checkMutex.tryLock()) return
+        val pending = _state.value.pendingManifest
+        if (pending == null) {
+            checkAndDownloadIfAvailable(
+                manual = true,
+                reason = "manual_download",
+                autoStartDownload = true,
+                customVerifier = customVerifier
+            )
+            return
+        }
+        // Only ignore duplicate taps while a download is already actively running.
+        if (!downloadMutex.tryLock()) return
         try {
+            // Show instant feedback immediately on tap, even if a background check is finishing.
+            _state.update {
+                it.copy(
+                    stage = UpdateStage.DOWNLOADING,
+                    totalBytes = pending.sizeBytes,
+                    errorDetail = null,
+                    showBanner = !it.showUpdateDialog,
+                    message = "Connecting to GitHub Releases…"
+                )
+            }
             downloadAndVerifyInternal(pending, customVerifier)
         } finally {
-            checkMutex.unlock()
+            downloadMutex.unlock()
         }
     }
 
@@ -349,16 +370,25 @@ class UpdateCoordinator(
             checkAndDownloadIfAvailable(
                 manual = true,
                 reason = "manual_retry",
-                autoStartDownload = false,
+                autoStartDownload = true,
                 customVerifier = customVerifier
             )
             return
         }
-        if (!checkMutex.tryLock()) return
+        if (!downloadMutex.tryLock()) return
         try {
+            _state.update {
+                it.copy(
+                    stage = UpdateStage.DOWNLOADING,
+                    totalBytes = pending.sizeBytes,
+                    errorDetail = null,
+                    showBanner = !it.showUpdateDialog,
+                    message = "Retrying download from GitHub Releases…"
+                )
+            }
             downloadAndVerifyInternal(pending, customVerifier)
         } finally {
-            checkMutex.unlock()
+            downloadMutex.unlock()
         }
     }
 
@@ -366,6 +396,11 @@ class UpdateCoordinator(
         manifest: UpdateManifest,
         customVerifier: ((File, UpdateManifest) -> UpdateVerificationResult)? = null
     ) {
+        recordLog(
+            UpdateLogLevel.INFO,
+            "DOWNLOAD",
+            "Starting download v${manifest.versionName} (${manifest.sizeBytes} bytes)."
+        )
         _state.update {
             it.copy(
                 stage = UpdateStage.DOWNLOADING,

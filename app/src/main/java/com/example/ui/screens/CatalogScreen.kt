@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,7 @@ import com.example.R
 import com.example.core.data.CATALOG_BOUQUET_ALL
 import com.example.core.data.CATALOG_BOUQUET_FAV
 import com.example.core.data.SectionBouquetsState
+import com.example.core.epg.ChannelEpgSchedule
 import com.example.core.model.AppSection
 import com.example.core.model.BuiltInSubscription
 import com.example.core.model.MediaItemUi
@@ -45,21 +47,21 @@ import com.example.ui.theme.RoyalHighlight
 import com.example.ui.theme.SilverBright
 
 private fun sectionVisualSpec(section: AppSection): Pair<Int, Color> = when (section) {
-    AppSection.LIVE_TV -> R.drawable.img_royal_arena to EmeraldGlow
-    AppSection.MOVIES -> R.drawable.img_emerald_cinema to GoldPrimary
-    AppSection.SERIES -> R.drawable.img_royal_hero to GoldBright
-    AppSection.SPORTS -> R.drawable.img_royal_arena to RoyalHighlight
-    AppSection.KIDS -> R.drawable.img_emerald_cinema to EmeraldBright
-    AppSection.DOCUMENTARIES -> R.drawable.img_emerald_cinema to SilverBright
-    AppSection.CINEMA -> R.drawable.img_royal_hero to GoldPrimary
-    AppSection.INTERNATIONAL -> R.drawable.img_royal_hero to RoyalHighlight
-    AppSection.ARABIC -> R.drawable.img_emerald_cinema to EmeraldGlow
-    AppSection.FRENCH -> R.drawable.img_royal_arena to SilverBright
-    AppSection.FAVORITES -> R.drawable.img_royal_hero to GoldBright
-    AppSection.HISTORY -> R.drawable.img_royal_hero to SilverBright
-    AppSection.CONTINUE_WATCHING -> R.drawable.img_emerald_cinema to GoldPrimary
-    AppSection.DOWNLOADS -> R.drawable.img_royal_arena to EmeraldGlow
-    else -> R.drawable.img_royal_hero to GoldPrimary
+    AppSection.LIVE_TV -> R.drawable.img_cinema_bg_emerald to EmeraldGlow
+    AppSection.MOVIES -> R.drawable.img_cinema_bg_movies to GoldPrimary
+    AppSection.SERIES -> R.drawable.img_cinema_bg_royal to GoldBright
+    AppSection.SPORTS -> R.drawable.img_cinema_bg_sports to RoyalHighlight
+    AppSection.KIDS -> R.drawable.img_nisou_kids_hero to EmeraldBright
+    AppSection.DOCUMENTARIES -> R.drawable.img_cinema_bg_emerald to SilverBright
+    AppSection.CINEMA -> R.drawable.img_cinema_bg_movies to GoldPrimary
+    AppSection.INTERNATIONAL -> R.drawable.img_cinema_bg_royal to RoyalHighlight
+    AppSection.ARABIC -> R.drawable.img_cinema_bg_emerald to EmeraldGlow
+    AppSection.FRENCH -> R.drawable.img_cinema_bg_royal to SilverBright
+    AppSection.FAVORITES -> R.drawable.img_cinema_bg_royal to GoldBright
+    AppSection.HISTORY -> R.drawable.img_cinema_bg_movies to SilverBright
+    AppSection.CONTINUE_WATCHING -> R.drawable.img_cinema_bg_movies to GoldPrimary
+    AppSection.DOWNLOADS -> R.drawable.img_cinema_bg_emerald to EmeraldGlow
+    else -> R.drawable.img_cinema_bg_royal to GoldPrimary
 }
 
 /**
@@ -88,7 +90,10 @@ fun CatalogScreen(
     onPlay: (MediaItemUi) -> Unit,
     onToggleFavorite: (MediaItemUi) -> Unit,
     onEditItem: (MediaItemUi, String, String) -> Unit,
-    onDeleteItem: (MediaItemUi) -> Unit
+    onDeleteItem: (MediaItemUi) -> Unit,
+    previewEpgSchedule: ChannelEpgSchedule? = null,
+    onSelectedItemChanged: (MediaItemUi?) -> Unit = {},
+    onOpenEpgGuide: (MediaItemUi) -> Unit = {}
 ) {
     val (headerArt, accent) = sectionVisualSpec(section)
     val previewPainter = if (LocalInspectionMode.current) painterResource(headerArt) else null
@@ -145,6 +150,10 @@ fun CatalogScreen(
     val isLiveSection = section in setOf(
         AppSection.LIVE_TV, AppSection.SPORTS, AppSection.INTERNATIONAL, AppSection.ARABIC, AppSection.FRENCH
     ) || selectedItem?.mediaType == MediaType.LIVE
+
+    LaunchedEffect(selectedItem?.id, isLiveSection) {
+        onSelectedItemChanged(if (isLiveSection) selectedItem else null)
+    }
 
     val handleItemTap: (MediaItemUi) -> Unit = { item ->
         if (selectedItem?.id == item.id) {
@@ -248,6 +257,8 @@ fun CatalogScreen(
                             onRefresh = onRefreshSection,
                             onOpenPlayer = onPlay,
                             onToggleFavorite = onToggleFavorite,
+                            previewEpg = if (previewEpgSchedule?.channelTitle == selectedItem?.title) previewEpgSchedule else null,
+                            onOpenEpgGuide = onOpenEpgGuide,
                             modifier = Modifier
                                 .weight(1.32f)
                                 .fillMaxHeight()
@@ -303,6 +314,8 @@ fun CatalogScreen(
                             onRefresh = onRefreshSection,
                             onOpenPlayer = onPlay,
                             onToggleFavorite = onToggleFavorite,
+                            previewEpg = if (previewEpgSchedule?.channelTitle == selectedItem?.title) previewEpgSchedule else null,
+                            onOpenEpgGuide = onOpenEpgGuide,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(

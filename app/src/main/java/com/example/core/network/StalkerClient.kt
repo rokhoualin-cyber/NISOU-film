@@ -274,7 +274,8 @@ class StalkerClient(private val httpClient: OkHttpClient) {
     suspend fun resolvePlayableStreamUrl(
         rawPortalUrl: String,
         rawMacAddress: String,
-        rawCmd: String
+        rawCmd: String,
+        mediaType: MediaType = MediaType.LIVE
     ): String? = withContext(Dispatchers.IO) {
         val base = NisouHttpClient.validateUrl(rawPortalUrl).getOrNull() ?: return@withContext null
         val cleanMac = NisouHttpClient.normalizeMacAddress(rawMacAddress) ?: return@withContext null
@@ -295,8 +296,13 @@ class StalkerClient(private val httpClient: OkHttpClient) {
         }
         val endpoint = resolvedEndpoint ?: return@withContext null
         val tok = token ?: return@withContext null
+        val stalkerType = when (mediaType) {
+            MediaType.MOVIE -> "vod"
+            MediaType.SERIES -> "series"
+            MediaType.LIVE -> "itv"
+        }
         val encodedCmd = URLEncoder.encode(rawCmd.trim(), "UTF-8")
-        val url = "$endpoint?type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=undefined&disable_ad=0&download=0&JsHttpRequest=1-xml"
+        val url = "$endpoint?type=$stalkerType&action=create_link&cmd=$encodedCmd&series=&forced_storage=undefined&disable_ad=0&download=0&JsHttpRequest=1-xml"
         var (body, err) = executeStalkerGet(url, cleanMac, tok)
         if (err is IptvError.StalkerTokenFailure) {
             val (refreshedToken, refreshErr) = handshake(endpoint, cleanMac)

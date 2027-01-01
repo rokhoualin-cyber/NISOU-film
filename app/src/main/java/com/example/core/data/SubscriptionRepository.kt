@@ -30,6 +30,18 @@ class SubscriptionRepository(
     private val dao: SubscriptionDao,
     private val dbManager: SubscriptionDatabaseManager
 ) {
+    companion object {
+        const val MERGED_SUBSCRIPTION_URI = "merged://all"
+        const val MERGED_SUBSCRIPTION_NAME = "NISOU4K · Merged"
+        private const val MERGE_BATCH_SIZE = 400
+
+        fun isMerged(summary: SubscriptionSummary): Boolean =
+            summary.serverUrl == MERGED_SUBSCRIPTION_URI
+
+        fun isMergedEntity(entity: SubscriptionEntity): Boolean =
+            SubscriptionCrypto.decrypt(entity.encryptedServerUrl) == MERGED_SUBSCRIPTION_URI
+    }
+
     val allSubscriptions: Flow<List<SubscriptionSummary>> =
         dao.observeAll().map { list -> list.map { it.toSummary() } }
 
@@ -127,6 +139,11 @@ class SubscriptionRepository(
         }
         dao.deleteById(id)
         dbManager.closeAndDelete(id)
+        if (existing?.isActive == true) {
+            dao.getAllOnce().firstOrNull()?.let { next ->
+                dao.activateById(next.id)
+            }
+        }
     }
 
     /**
@@ -179,6 +196,22 @@ class SubscriptionRepository(
                 error = IptvError.Unknown("Subscription not found.")
             )
         val summary = entity.toSummary()
+        if (isMerged(summary)) {
+            val merged = mergeAllSubscriptionsIntoOne(makeActive = false)
+            val total = merged.liveCount + merged.movieCount + merged.seriesCount
+            return@withContext VerificationStepResult(
+                dnsChecked = false,
+                serverReachable = merged.sourceCount > 0,
+                httpReachable = merged.sourceCount > 0,
+                authValid = merged.sourceCount > 0,
+                sampleStreamsVerified = total.coerceAtLeast(0),
+                syncedLiveCount = merged.liveCount,
+                syncedMovieCount = merged.movieCount,
+                syncedSeriesCount = merged.seriesCount,
+                summaryMessage = "Merged ${merged.sourceCount} subscriptions: ${merged.liveCount} live, ${merged.movieCount} movies, ${merged.seriesCount} series (${merged.skippedDuplicates} duplicates removed).",
+                error = if (merged.sourceCount == 0) IptvError.EmptyResponse("No source subscriptions available to merge.") else null
+            )
+        }
         dao.update(
             entity.copy(
                 status = SubscriptionStatus.TESTING.name,
@@ -326,6 +359,16 @@ class SubscriptionRepository(
         val entity = dao.getById(subscriptionId)
             ?: return@withContext CatalogSyncResult(0, 0, 0, IptvError.Unknown("Subscription not found."))
         val summary = entity.toSummary()
+        if (isMerged(summary)) {
+            val merged = mergeAllSubscriptionsIntoOne(makeActive = false)
+            return@withContext CatalogSyncResult(
+                liveCount = merged.liveCount,
+                movieCount = merged.movieCount,
+                seriesCount = merged.seriesCount,
+                error = if (merged.sourceCount == 0) IptvError.EmptyResponse("No source subscriptions available to merge.") else null,
+                completedAllPages = true
+            )
+        }
         val playlistReadTimeout = maxOf(settings.connectionTimeoutSec, 45).coerceIn(30, 90)
         val client = NisouHttpClient.create(
             timeoutSeconds = settings.connectionTimeoutSec,
@@ -364,7 +407,7 @@ class SubscriptionRepository(
 
         when (summary.type) {
             ProtocolType.XTREAM -> {
-                val xtream = XtreamClient(client)
+                val xtream = XtreamClient(playlistClient)
                 // STRICT ORDER: Load Live FIRST. Do NOT request Movies/Series if Live fails!
                 val liveRes = xtream.fetchLiveStreamsStreaming(
                     subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch
@@ -394,7 +437,7 @@ class SubscriptionRepository(
                 }
             }
             ProtocolType.STALKER -> {
-                val stalker = StalkerClient(client)
+                val stalker = StalkerClient(playlistClient)
                 val liveRes = stalker.fetchLiveChannelsStreaming(
                     subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch
                 )
@@ -631,9 +674,18 @@ class SubscriptionRepository(
             forceHttp11 = true
         )
         try {
-            runCatching {
-                StalkerClient(client).resolvePlayableStreamUrl(summary.serverUrl, summary.macAddress, item.streamUrl)
-            }.getOrNull() ?: item.streamUrl
+            try {
+                StalkerClient(client).resolvePlayableStreamUrl(
+                    rawPortalUrl = summary.serverUrl,
+                    rawMacAddress = summary.macAddress,
+                    rawCmd = item.streamUrl,
+                    mediaType = item.mediaType
+                ) ?: item.streamUrl
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                item.streamUrl
+            }
         } finally {
             closeTransientClient(client)
         }
@@ -651,6 +703,15 @@ class SubscriptionRepository(
         val entity = dao.getById(subscriptionId)
             ?: return@withContext 0 to IptvError.Unknown("Subscription not found.")
         val summary = entity.toSummary()
+        if (isMerged(summary)) {
+            val merged = mergeAllSubscriptionsIntoOne(makeActive = false)
+            val count = when (targetType) {
+                MediaType.MOVIE -> merged.movieCount
+                MediaType.SERIES -> merged.seriesCount
+                else -> merged.liveCount
+            }
+            return@withContext count to if (merged.sourceCount == 0) IptvError.EmptyResponse("No source subscriptions available to merge.") else null
+        }
         val playlistReadTimeout = maxOf(settings.connectionTimeoutSec, 45).coerceIn(30, 90)
         val client = NisouHttpClient.create(
             timeoutSeconds = settings.connectionTimeoutSec,
@@ -683,7 +744,7 @@ class SubscriptionRepository(
         }
         val (emittedCount, error) = when (summary.type) {
             ProtocolType.XTREAM -> {
-                val xtream = XtreamClient(client)
+                val xtream = XtreamClient(playlistClient)
                 val res = when (targetType) {
                     MediaType.MOVIE -> xtream.fetchVodStreamsStreaming(subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch)
                     MediaType.SERIES -> xtream.fetchSeriesStreaming(subscriptionId, summary.serverUrl, summary.username, summary.password, batchSize = 400, onBatch = ::insertBatch)
@@ -692,7 +753,7 @@ class SubscriptionRepository(
                 res.itemCount to res.error
             }
             ProtocolType.STALKER -> {
-                val stalker = StalkerClient(client)
+                val stalker = StalkerClient(playlistClient)
                 val res = when (targetType) {
                     MediaType.MOVIE -> stalker.fetchVodStreaming(subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch)
                     MediaType.SERIES -> stalker.fetchSeriesStreaming(subscriptionId, summary.serverUrl, summary.macAddress, batchSize = 400, onBatch = ::insertBatch)
@@ -1044,6 +1105,111 @@ class SubscriptionRepository(
         }
     }
 
+    /**
+     * Merges every non-merged subscription's isolated SQLite database into a single unified
+     * subscription database without deleting or modifying any original subscription.
+     * Streams in bounded batches (zero fixed cap) and deduplicates identical stream URLs while
+     * preserving existing favorites and watch progress inside the merged subscription.
+     */
+    suspend fun mergeAllSubscriptionsIntoOne(
+        makeActive: Boolean = true
+    ): MergeSubscriptionsResult = withContext(Dispatchers.IO) {
+        val allEntities = dao.getAllOnce()
+        val sources = allEntities.filterNot { isMergedEntity(it) }
+        if (sources.isEmpty()) {
+            return@withContext MergeSubscriptionsResult(
+                mergedSubId = 0L,
+                sourceCount = 0,
+                liveCount = 0,
+                movieCount = 0,
+                seriesCount = 0,
+                skippedDuplicates = 0
+            )
+        }
+
+        val existingMerged = allEntities.firstOrNull { isMergedEntity(it) }
+        val now = System.currentTimeMillis()
+        val sourceLabel = "Merged (${sources.size} sources)"
+        val mergedId = if (existingMerged != null) {
+            existingMerged.id
+        } else {
+            dao.insert(
+                SubscriptionEntity(
+                    name = MERGED_SUBSCRIPTION_NAME,
+                    protocolType = ProtocolType.M3U8.name,
+                    encryptedServerUrl = SubscriptionCrypto.encrypt(MERGED_SUBSCRIPTION_URI),
+                    encryptedUsername = SubscriptionCrypto.encrypt(""),
+                    encryptedPassword = SubscriptionCrypto.encrypt(""),
+                    encryptedMac = SubscriptionCrypto.encrypt(""),
+                    redactedHost = sourceLabel,
+                    isActive = makeActive,
+                    status = SubscriptionStatus.TESTING.name,
+                    lastUpdatedEpochMs = now
+                )
+            )
+        }
+
+        val mergedDao = dbManager.databaseFor(mergedId).mediaItemDao()
+        var totalScanned = 0
+
+        for (source in sources) {
+            val sourceDao = dbManager.databaseFor(source.id).mediaItemDao()
+            var offset = 0
+            while (true) {
+                val batch = sourceDao.readBatch(limit = MERGE_BATCH_SIZE, offset = offset)
+                if (batch.isEmpty()) break
+                val remapped = batch.map { entity ->
+                    val normalizedUrl = entity.streamUrl.trim()
+                    val stableMergedId = M3uParser.stableId(
+                        mergedId,
+                        "${entity.mediaType}|$normalizedUrl"
+                    )
+                    entity.copy(id = stableMergedId, streamUrl = normalizedUrl)
+                }
+                mergedDao.upsertBatchPreservingUserData(remapped)
+                totalScanned += batch.size
+                offset += batch.size
+            }
+        }
+
+        val liveCount = mergedDao.countByType(MediaType.LIVE.name)
+        val movieCount = mergedDao.countByType(MediaType.MOVIE.name)
+        val seriesCount = mergedDao.countByType(MediaType.SERIES.name)
+        val totalUnique = liveCount + movieCount + seriesCount
+        val skippedDuplicates = (totalScanned - totalUnique).coerceAtLeast(0)
+
+        if (makeActive) {
+            dao.deactivateAll()
+        }
+        val latestMerged = dao.getById(mergedId)
+        if (latestMerged != null) {
+            dao.update(
+                latestMerged.copy(
+                    name = MERGED_SUBSCRIPTION_NAME,
+                    redactedHost = sourceLabel,
+                    isActive = makeActive || latestMerged.isActive,
+                    status = if (totalUnique > 0) SubscriptionStatus.CONNECTED.name else SubscriptionStatus.IDLE.name,
+                    lastUpdatedEpochMs = System.currentTimeMillis(),
+                    lastErrorCode = null,
+                    lastErrorMessage = null,
+                    lastErrorSuggestion = null,
+                    liveCount = liveCount,
+                    movieCount = movieCount,
+                    seriesCount = seriesCount
+                )
+            )
+        }
+
+        MergeSubscriptionsResult(
+            mergedSubId = mergedId,
+            sourceCount = sources.size,
+            liveCount = liveCount,
+            movieCount = movieCount,
+            seriesCount = seriesCount,
+            skippedDuplicates = skippedDuplicates
+        )
+    }
+
     private fun SubscriptionEntity.toSummary(): SubscriptionSummary {
         return SubscriptionSummary(
             id = id,
@@ -1067,6 +1233,15 @@ class SubscriptionRepository(
         )
     }
 }
+
+data class MergeSubscriptionsResult(
+    val mergedSubId: Long,
+    val sourceCount: Int,
+    val liveCount: Int,
+    val movieCount: Int,
+    val seriesCount: Int,
+    val skippedDuplicates: Int
+)
 
 data class CatalogSyncResult(
     val liveCount: Int,

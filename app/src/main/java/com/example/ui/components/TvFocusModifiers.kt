@@ -32,32 +32,28 @@ fun Modifier.tvFocusRing(
     shape: Shape = RoundedCornerShape(18.dp),
     focusedScale: Float = 1.04f,
     ringWidth: Dp = 2.5.dp,
-    unfocusedBorder: Color = SilverHairline
+    unfocusedBorder: Color = SilverHairline,
+    addFocusable: Boolean = false
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
-        animationSpec = spring(stiffness = 460f, dampingRatio = 0.72f),
+        animationSpec = spring(stiffness = 520f, dampingRatio = 0.80f),
         label = "tv_focus_scale"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) GoldBright else unfocusedBorder,
-        label = "tv_focus_border"
-    )
-    val strokeWidth by animateDpAsState(
-        targetValue = if (isFocused) ringWidth else 1.dp,
-        label = "tv_focus_width"
-    )
-    val elevation by animateDpAsState(
-        targetValue = if (isFocused) 14.dp else 0.dp,
-        label = "tv_focus_shadow"
-    )
-    this
-        .scale(scale)
-        .shadow(elevation = elevation, shape = shape, ambientColor = GoldPrimary, spotColor = GoldBright)
-        .border(width = strokeWidth, color = borderColor, shape = shape)
-        .onFocusChanged { isFocused = it.isFocused }
-        .focusable()
+    val base = this
+        .then(
+            if (isFocused) {
+                Modifier
+                    .scale(scale)
+                    .shadow(elevation = 10.dp, shape = shape, ambientColor = GoldPrimary, spotColor = GoldBright)
+                    .border(width = ringWidth, color = GoldBright, shape = shape)
+            } else {
+                Modifier.border(width = 1.dp, color = unfocusedBorder, shape = shape)
+            }
+        )
+        .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+    if (addFocusable) base.focusable() else base
 }
 
 @Composable

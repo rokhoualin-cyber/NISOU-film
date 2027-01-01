@@ -86,6 +86,9 @@
     <!-- Settings -->
     <string name="set_language">اللغة</string>
     <string name="set_theme">المظهر والخلفية</string>
+    <string name="backdrop_royal_sapphire">الياقوت الملكي</string>
+    <string name="backdrop_grand_cinema">السينما الكبرى</string>
+    <string name="backdrop_emerald_aurora">الشفق الزمردي</string>
     <string name="set_quality">جودة التشغيل</string>
     <string name="set_dns">DNS والشبكة</string>
     <string name="set_player">إعدادات المشغل</string>
@@ -193,6 +196,7 @@
     <string name="update_action_install">تثبيت التحديث</string>
     <string name="update_action_allow_install">السماح بالتثبيت</string>
     <string name="update_action_now">تحديث الآن</string>
+    <string name="update_action_open_browser">فتح صفحة الإصدار</string>
     <string name="update_action_later">لاحقاً</string>
     <string name="update_dialog_title">تحديث جديد متوفر</string>
     <string name="update_dialog_source_note">إصدار رسمي من GitHub Releases • rokhoualin-cyber/NISOU-film</string>
@@ -287,7 +291,7 @@
     <string name="qr_pair_phone_title">الإرسال إلى التلفاز</string>
     <string name="qr_pair_mode_tv">استقبال على التلفاز</string>
     <string name="qr_pair_mode_phone">إرسال من الهاتف</string>
-    <string name="qr_pair_tv_hint">امسح رمز الاقتران هذا من تطبيق NISOU4K على هاتفك (نفس شبكة Wi‑Fi). لا يحتوي هذا الرمز على أي بيانات اشتراك.</string>
+    <string name="qr_pair_tv_hint">امسح رمز QR بكاميرا هاتفك (أو من تطبيق NISOU4K على نفس شبكة Wi‑Fi)، ثم أدخل بيانات الاشتراك ورمز PIN المكوّن من 6 أرقام وأرسلها إلى التلفاز.</string>
     <string name="qr_pair_tv_pin_label">رمز PIN: %1$s</string>
     <string name="qr_pair_tv_endpoint">الشبكة المحلية: %1$s:%2$d</string>
     <string name="qr_pair_tv_expires">ينتهي خلال %1$s</string>
@@ -319,4 +323,86 @@
     <string name="qr_pair_phone_err_too_large">حجم بيانات الاشتراك يتجاوز الحد المسموح (16 KB).</string>
     <string name="qr_pair_phone_err_network">تعذّر الوصول إلى التلفاز (%1$s). تأكد من اتصال Wi‑Fi وأعد المحاولة.</string>
     <string name="qr_pair_builtin_badge">مدمج</string>
+
+    <!-- XMLTV EPG & Reminders -->
+    <string name="epg_button_guide">دليل البرامج</string>
+    <string name="epg_dialog_title">دليل البرامج (XMLTV)</string>
+    <string name="epg_tab_schedule">الجدول</string>
+    <string name="epg_tab_reminders">التنبيهات</string>
+    <string name="epg_tab_sources">مصادر XMLTV</string>
+    <string name="epg_now_badge">الآن</string>
+    <string name="epg_next_badge">التالي</string>
+    <string name="epg_min_left">متبقي %1$d د</string>
+    <string name="epg_no_schedule_title">لا يوجد دليل برامج لهذه القناة</string>
+    <string name="epg_no_schedule_desc">قم بمزامنة دليل Xtream XMLTV أو أضف رابط ملف XMLTV (.xml أو .xml.gz) من تبويب المصادر.</string>
+    <string name="epg_no_reminders">لا توجد تنبيهات برامج مجدولة حالياً.</string>
+    <string name="epg_lead_label">تذكيري:</string>
+    <string name="epg_lead_at_start">عند البدء</string>
+    <string name="epg_lead_5m">قبل 5 د</string>
+    <string name="epg_lead_15m">قبل 15 د</string>
+    <string name="epg_reminder_set">تم ضبط تنبيه لـ \"%1$s\"</string>
+    <string name="epg_reminder_cancelled">تم إلغاء التنبيه</string>
+    <string name="epg_reminder_started">هذا البرنامج بدأ بالفعل</string>
+    <string name="epg_notification_denied">تم حفظ التنبيه، لكن صلاحية الإشعارات غير مفعّلة.</string>
+    <string name="epg_notification_channel_name">تنبيهات برامج البث المباشر</string>
+    <string name="epg_notification_channel_desc">إشعارات قبل بدء برامج البث المباشر المجدولة.</string>
+    <string name="epg_source_add_title">إضافة مصدر XMLTV</string>
+    <string name="epg_source_label_hint">اسم المصدر (اختياري)</string>
+    <string name="epg_source_url_hint">https://example.com/guide.xml.gz</string>
+    <string name="epg_source_add_button">إضافة ومزامنة</string>
+    <string name="epg_source_sync_now">مزامنة</string>
+    <string name="epg_source_sync_all">مزامنة XMLTV من Xtream</string>
+    <string name="epg_source_auto_badge">Xtream تلقائي</string>
+    <string name="epg_source_counts">%1$d قناة · %2$d برنامج</string>
+    <string name="epg_source_empty">لم تتم إضافة مصادر XMLTV بعد.</string>
+    <string name="epg_reminder_set_action">ضبط تنبيه</string>
+    <string name="epg_reminder_remove_action">إلغاء التنبيه</string>
+    <string name="epg_source_delete_action">حذف المصدر</string>
+
+    <!-- Merge Subscriptions & Free TV Channels -->
+    <string name="sec_free_tv">قنوات مجانية</string>
+    <string name="sub_merge_title">دمج جميع الاشتراكات</string>
+    <string name="sub_merge_desc">اجمع %1$d اشتراكات في اشتراك واحد موحّد دون حذف الاشتراكات الأصلية، مع إزالة التكرار تلقائياً.</string>
+    <string name="sub_merge_button">دمج في اشتراك واحد</string>
+    <string name="sub_merge_refresh_button">تحديث الدمج</string>
+    <string name="sub_merge_progress">جارٍ دمج الاشتراكات…</string>
+    <string name="sub_merged_title">الاشتراك الموحّد</string>
+    <string name="sub_merged_badge">مدمج</string>
+    <string name="sub_merge_done">تم دمج %1$d اشتراكات: %2$d قناة، %3$d فيلم، %4$d مسلسل (إزالة %5$d مكرر).</string>
+
+    <string name="free_tv_title">قنوات مجانية مباشرة</string>
+    <string name="free_tv_subtitle">قنوات بث مفتوح رسمية · بدون اشتراك</string>
+    <string name="free_tv_refresh">تحديث</string>
+    <string name="free_tv_syncing">جارٍ تحميل القنوات المجانية…</string>
+    <string name="free_tv_count_badge">%1$d قناة</string>
+    <string name="free_tv_source_note">المصدر: iptv-org (مفتوحة)</string>
+    <string name="free_tv_search_hint">ابحث في القنوات المجانية…</string>
+    <string name="free_tv_live_label">بث مجاني مباشر</string>
+    <string name="free_tv_empty_title">لا توجد قنوات مجانية محفوظة بعد</string>
+    <string name="free_tv_empty_desc">اضغط تحديث لتحميل القنوات المجانية المتاحة لهذه الباقة.</string>
+    <string name="free_tv_empty_fav_title">لا توجد قنوات مجانية مفضلة</string>
+    <string name="free_tv_empty_fav_desc">اضغط على أيقونة القلب لحفظ أي قناة مجانية هنا.</string>
+    <string name="free_tv_synced_ok">تم تحميل %1$d قناة مجانية.</string>
+    <string name="free_tv_pack_arabic">عربية</string>
+    <string name="free_tv_pack_french">فرنسية</string>
+    <string name="free_tv_pack_sports">رياضة</string>
+    <string name="free_tv_pack_news">أخبار</string>
+    <string name="free_tv_pack_kids">أطفال</string>
+    <string name="free_tv_pack_documentary">وثائقيات</string>
+    <string name="free_tv_pack_entertainment">ترفيه</string>
+    <string name="free_tv_pack_movies">أفلام</string>
+    <string name="free_tv_pack_all">كل العالم</string>
+
+    <!-- QR TV-to-Phone Entry Form -->
+    <string name="qr_pair_switch_tv">عرض رمز QR على هذا التلفاز</string>
+    <string name="qr_pair_switch_phone">الإرسال من هذا الهاتف</string>
+    <string name="qr_pair_flow_step1_tv">1. امسح رمز QR الظاهر على التلفاز</string>
+    <string name="qr_pair_flow_step2_enter">2. أدخل بيانات الاشتراك ثم أرسلها للتلفاز</string>
+    <string name="qr_pair_mode_enter">إدخال البيانات</string>
+    <string name="qr_pair_mode_link">QR / رابط</string>
+    <string name="sub_field_name">اسم الاشتراك</string>
+    <string name="sub_field_url">رابط السيرفر أو القائمة</string>
+    <string name="sub_field_username">اسم المستخدم</string>
+    <string name="sub_field_password">كلمة المرور</string>
+    <string name="sub_field_mac">عنوان MAC</string>
 </resources>

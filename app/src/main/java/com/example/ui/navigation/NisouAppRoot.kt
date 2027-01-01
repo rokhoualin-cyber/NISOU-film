@@ -76,6 +76,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.R
 import com.example.core.model.AppSection
 import com.example.player.PlayerScreen
+import com.example.ui.components.EpgScheduleDialog
 import com.example.ui.components.KidsChannelDetailDialog
 import com.example.ui.components.MovieDetailDialog
 import com.example.ui.components.NisouBrandWordmark
@@ -85,6 +86,7 @@ import com.example.ui.components.SeriesDetailDialog
 import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.UpdateStatusBanner
 import com.example.ui.screens.CatalogScreen
+import com.example.ui.screens.FreeTvScreen
 import com.example.ui.screens.HelpSupportScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NisouKidsScreen
@@ -153,6 +155,7 @@ fun NisouAppRoot(
     val recommendations by viewModel.smartRecommendations.collectAsStateWithLifecycle()
     val history by viewModel.historyItems.collectAsStateWithLifecycle()
     val isVerifying by viewModel.isVerifying.collectAsStateWithLifecycle()
+    val isMergingSubscriptions by viewModel.isMergingSubscriptions.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastVerification by viewModel.lastVerification.collectAsStateWithLifecycle()
     val dnsDiagnosticsBySub by viewModel.dnsDiagnosticsBySub.collectAsStateWithLifecycle()
@@ -161,6 +164,18 @@ fun NisouAppRoot(
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val catalogBouquetsState by viewModel.catalogBouquetsState.collectAsStateWithLifecycle()
     val selectedCatalogBouquet by viewModel.selectedCatalogBouquet.collectAsStateWithLifecycle()
+    val epgSources by viewModel.epgSources.collectAsStateWithLifecycle()
+    val epgReminders by viewModel.epgReminders.collectAsStateWithLifecycle()
+    val epgDialogState by viewModel.epgDialogState.collectAsStateWithLifecycle()
+    val previewEpgSchedule by viewModel.previewEpgSchedule.collectAsStateWithLifecycle()
+    val freeTvPack by viewModel.freeTvPack.collectAsStateWithLifecycle()
+    val freeTvFavoritesOnly by viewModel.freeTvFavoritesOnly.collectAsStateWithLifecycle()
+    val freeTvSearchQuery by viewModel.freeTvSearchQuery.collectAsStateWithLifecycle()
+    val isSyncingFreeTv by viewModel.isSyncingFreeTv.collectAsStateWithLifecycle()
+    val freeTvError by viewModel.freeTvError.collectAsStateWithLifecycle()
+    val freeTvTotalCount by viewModel.freeTvTotalCount.collectAsStateWithLifecycle()
+    val freeTvPackCounts by viewModel.freeTvPackCounts.collectAsStateWithLifecycle()
+    val freeTvPagedChannels = viewModel.freeTvPagedChannels.collectAsLazyPagingItems()
     val pagedItems = viewModel.pagedSectionItems.collectAsLazyPagingItems()
 
     var lastVoiceFeedback by remember { mutableStateOf<String?>(null) }
@@ -209,9 +224,13 @@ fun NisouAppRoot(
     }
 
     BackHandler(
-        enabled = isVaultDialogOpen || selectedKidsChannel != null ||
+        enabled = epgDialogState.isOpen || isVaultDialogOpen || selectedKidsChannel != null ||
             activePlayerItem != null || selectedSeries != null || currentSection != AppSection.HOME
     ) {
+        if (epgDialogState.isOpen) {
+            viewModel.closeEpgGuide()
+            return@BackHandler
+        }
         if (isVaultDialogOpen) {
             viewModel.closeVaultDialog()
             return@BackHandler
@@ -302,7 +321,26 @@ fun NisouAppRoot(
                     onVerify = viewModel::verifySubscription,
                     onTestDns = viewModel::testDnsForSubscription,
                     onActivate = viewModel::activateSubscription,
-                    onDelete = viewModel::deleteSubscription
+                    onDelete = viewModel::deleteSubscription,
+                    isMerging = isMergingSubscriptions,
+                    onMergeAll = viewModel::mergeAllSubscriptions
+                )
+                AppSection.FREE_TV -> FreeTvScreen(
+                    selectedPack = freeTvPack,
+                    favoritesOnly = freeTvFavoritesOnly,
+                    searchQuery = freeTvSearchQuery,
+                    isSyncing = isSyncingFreeTv,
+                    errorMessage = freeTvError,
+                    totalCount = freeTvTotalCount,
+                    packCounts = freeTvPackCounts,
+                    pagedChannels = freeTvPagedChannels,
+                    onSelectPack = viewModel::selectFreeTvPack,
+                    onToggleFavoritesOnly = viewModel::toggleFreeTvFavoritesOnly,
+                    onSearchQueryChange = viewModel::setFreeTvSearchQuery,
+                    onRefreshPack = viewModel::refreshCurrentFreeTvPack,
+                    onPlay = { item -> viewModel.openPlayerFromCatalog(item, AppSection.FREE_TV) },
+                    onToggleFavorite = viewModel::toggleFreeTvFavorite,
+                    onOpenEpgGuide = viewModel::openEpgGuide
                 )
                 AppSection.SMART_HUB -> SmartHubScreen(
                     recommendations = recommendations,
@@ -366,15 +404,21 @@ fun NisouAppRoot(
                     onPlay = { item -> viewModel.openFromCatalog(item, sec) },
                     onToggleFavorite = viewModel::toggleFavorite,
                     onEditItem = viewModel::updateCatalogItem,
-                    onDeleteItem = viewModel::deleteCatalogItem
+                    onDeleteItem = viewModel::deleteCatalogItem,
+                    previewEpgSchedule = previewEpgSchedule,
+                    onSelectedItemChanged = viewModel::loadPreviewEpg,
+                    onOpenEpgGuide = viewModel::openEpgGuide
                 )
             }
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Animated living Royal Blue + Deep Emerald ambient canvas
-        RoyalAmbientBackdrop()
+        // Dynamic full-bleed 2027 cinematic wallpaper backdrop reacting to section & selected theme
+        RoyalAmbientBackdrop(
+            currentSection = currentSection,
+            backdropStyle = settings.backdropStyle
+        )
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideOrTv = maxWidth >= 600.dp
@@ -430,7 +474,13 @@ fun NisouAppRoot(
                             modifier = Modifier
                                 .width(296.dp)
                                 .background(
-                                    Brush.verticalGradient(listOf(RoyalMidnight, RoyalDeep, EmeraldAbyss))
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            RoyalMidnight.copy(alpha = 0.88f),
+                                            RoyalDeep.copy(alpha = 0.86f),
+                                            EmeraldAbyss.copy(alpha = 0.88f)
+                                        )
+                                    )
                                 )
                         ) {
                             Column(
@@ -505,9 +555,9 @@ fun NisouAppRoot(
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(
-                                            RoyalMidnight.copy(alpha = 0.94f),
-                                            RoyalDeep.copy(alpha = 0.92f),
-                                            EmeraldDeep.copy(alpha = 0.92f)
+                                            RoyalMidnight.copy(alpha = 0.78f),
+                                            RoyalDeep.copy(alpha = 0.76f),
+                                            EmeraldDeep.copy(alpha = 0.76f)
                                         )
                                     )
                                 )
@@ -562,6 +612,7 @@ fun NisouAppRoot(
             onInstall = viewModel::installReadyUpdate,
             onRetry = viewModel::retryUpdateDownload,
             onDismiss = viewModel::dismissUpdateBanner,
+            onDownload = viewModel::startPendingUpdateDownload,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -627,6 +678,25 @@ fun NisouAppRoot(
                 onToggleShowInMain = viewModel::setVaultShowInMainList,
                 onLockSignOut = viewModel::lockPrivateVault,
                 onDismiss = viewModel::closeVaultDialog
+            )
+        }
+
+        // XMLTV EPG Schedule, Program Reminders & Sources Dialog
+        if (epgDialogState.isOpen) {
+            EpgScheduleDialog(
+                state = epgDialogState,
+                sources = epgSources,
+                reminders = epgReminders,
+                onSelectLeadMinutes = viewModel::setEpgLeadMinutes,
+                onToggleReminder = viewModel::toggleEpgReminder,
+                onCancelReminder = viewModel::cancelEpgReminder,
+                onWatchChannel = { ch -> viewModel.openFromCatalog(ch, AppSection.LIVE_TV) },
+                onWatchReminder = viewModel::openReminderChannel,
+                onAddSource = viewModel::addAndSyncEpgSource,
+                onSyncSource = viewModel::syncEpgSource,
+                onSyncXtreamAuto = viewModel::syncActiveXtreamEpg,
+                onDeleteSource = viewModel::deleteEpgSource,
+                onDismiss = viewModel::closeEpgGuide
             )
         }
     }

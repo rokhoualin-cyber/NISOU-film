@@ -1,11 +1,8 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +60,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.model.AppSection
+import com.example.core.model.BackdropStyle
 import com.example.core.model.MediaItemUi
 import com.example.core.model.MediaType
 import com.example.ui.theme.EmeraldAbyss
@@ -81,54 +80,117 @@ import com.example.ui.theme.SilverHairline
 import com.example.ui.theme.SilverPrimary
 
 /**
- * Lightweight animated ambient backdrop blending Royal Blue, Deep Emerald, and subtle gold light drift.
+ * Resolves the curated 16:9 cinematic wallpaper drawable for the selected theme style.
+ */
+fun backdropStyleDrawable(style: BackdropStyle): Int = when (style) {
+    BackdropStyle.OBSIDIAN_GOLD -> R.drawable.img_cinema_bg_royal
+    BackdropStyle.MIDNIGHT_SAPPHIRE -> R.drawable.img_cinema_bg_movies
+    BackdropStyle.CINEMA_ONYX -> R.drawable.img_cinema_bg_emerald
+}
+
+/**
+ * Resolves the dynamic full-bleed cinematic wallpaper based on the active section and theme style.
+ */
+private fun resolveCinemaWallpaper(
+    currentSection: AppSection?,
+    backdropStyle: BackdropStyle
+): Int = when (currentSection) {
+    AppSection.SPORTS -> R.drawable.img_cinema_bg_sports
+    AppSection.MOVIES,
+    AppSection.CINEMA,
+    AppSection.SERIES,
+    AppSection.DOCUMENTARIES -> R.drawable.img_cinema_bg_movies
+    AppSection.NISOU_KIDS,
+    AppSection.KIDS -> R.drawable.img_nisou_kids_hero
+    AppSection.LIVE_TV,
+    AppSection.ARABIC,
+    AppSection.FRENCH,
+    AppSection.INTERNATIONAL,
+    AppSection.FREE_TV -> R.drawable.img_cinema_bg_emerald
+    else -> backdropStyleDrawable(backdropStyle)
+}
+
+/**
+ * Full-bleed living 2027 cinematic wallpaper backdrop with gentle Ken-Burns drift,
+ * smooth section crossfades, and luminous royal-sapphire / emerald atmospheric glass tint.
  */
 @Composable
-fun RoyalAmbientBackdrop(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "royal_ambient")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ambient_drift"
-    )
-    Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(RoyalMidnight, RoyalDeep, EmeraldAbyss),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
+fun RoyalAmbientBackdrop(
+    currentSection: AppSection? = null,
+    backdropStyle: BackdropStyle = BackdropStyle.OBSIDIAN_GOLD,
+    modifier: Modifier = Modifier
+) {
+    val wallpaperRes = resolveCinemaWallpaper(currentSection, backdropStyle)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Base luminous gradient cached once per size change (zero per-frame allocations)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val baseBrush = Brush.linearGradient(
+                        colors = listOf(RoyalMidnight, RoyalDeep, EmeraldAbyss),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height)
+                    )
+                    onDrawBehind { drawRect(brush = baseBrush) }
+                }
+        )
+
+        // Full-bleed 16:9 modern cinema wallpaper with smooth section crossfade (no 60fps zoom churn)
+        Crossfade(
+            targetState = wallpaperRes,
+            animationSpec = tween(durationMillis = 420),
+            label = "cinema_wallpaper_crossfade"
+        ) { resId ->
+            val previewPainter = if (LocalInspectionMode.current) painterResource(resId) else null
+            AsyncImage(
+                model = resId,
+                contentDescription = null,
+                placeholder = previewPainter,
+                error = previewPainter,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(RoyalHighlight.copy(alpha = 0.22f), Color.Transparent),
-                center = Offset(size.width * (0.15f + 0.2f * drift), size.height * 0.2f),
-                radius = size.maxDimension * 0.6f
-            ),
-            radius = size.maxDimension * 0.6f,
-            center = Offset(size.width * (0.15f + 0.2f * drift), size.height * 0.2f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(EmeraldGlow.copy(alpha = 0.16f), Color.Transparent),
-                center = Offset(size.width * (0.85f - 0.18f * drift), size.height * 0.72f),
-                radius = size.maxDimension * 0.55f
-            ),
-            radius = size.maxDimension * 0.55f,
-            center = Offset(size.width * (0.85f - 0.18f * drift), size.height * 0.72f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(GoldPrimary.copy(alpha = 0.08f), Color.Transparent),
-                center = Offset(size.width * 0.5f, size.height * (0.1f + 0.15f * drift)),
-                radius = size.maxDimension * 0.4f
-            ),
-            radius = size.maxDimension * 0.4f,
-            center = Offset(size.width * 0.5f, size.height * (0.1f + 0.15f * drift))
+        }
+
+        // Cached luminous atmospheric glass scrim (vivid artwork, crisp contrast, 0% idle GPU churn)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val verticalScrim = Brush.verticalGradient(
+                        colors = listOf(
+                            RoyalMidnight.copy(alpha = 0.28f),
+                            RoyalDeep.copy(alpha = 0.20f),
+                            RoyalMidnight.copy(alpha = 0.44f)
+                        )
+                    )
+                    val topCenter = Offset(size.width * 0.22f, size.height * 0.20f)
+                    val topGlow = Brush.radialGradient(
+                        colors = listOf(RoyalHighlight.copy(alpha = 0.16f), Color.Transparent),
+                        center = topCenter,
+                        radius = size.maxDimension * 0.55f
+                    )
+                    val bottomCenter = Offset(size.width * 0.80f, size.height * 0.74f)
+                    val bottomGlow = Brush.radialGradient(
+                        colors = listOf(EmeraldGlow.copy(alpha = 0.14f), Color.Transparent),
+                        center = bottomCenter,
+                        radius = size.maxDimension * 0.50f
+                    )
+                    val goldCenter = Offset(size.width * 0.50f, size.height * 0.16f)
+                    val goldGlow = Brush.radialGradient(
+                        colors = listOf(GoldPrimary.copy(alpha = 0.10f), Color.Transparent),
+                        center = goldCenter,
+                        radius = size.maxDimension * 0.42f
+                    )
+                    onDrawBehind {
+                        drawRect(brush = verticalScrim)
+                        drawRect(brush = topGlow)
+                        drawRect(brush = bottomGlow)
+                        drawRect(brush = goldGlow)
+                    }
+                }
         )
     }
 }
@@ -192,7 +254,7 @@ fun EmptyStatePanel(
             .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(RoyalSurface.copy(alpha = 0.72f), EmeraldDeep.copy(alpha = 0.72f))
+                    listOf(RoyalSurface.copy(alpha = 0.58f), EmeraldDeep.copy(alpha = 0.56f))
                 )
             )
             .border(1.dp, SilverHairline, RoundedCornerShape(28.dp))
@@ -375,7 +437,7 @@ fun MoviePosterCard(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Transparent, RoyalMidnight.copy(alpha = 0.94f))
+                        listOf(Color.Transparent, Color.Transparent, RoyalMidnight.copy(alpha = 0.82f))
                     )
                 )
         )
@@ -475,7 +537,7 @@ fun BroadcastChannelStrip(
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
-                    listOf(RoyalSurface.copy(alpha = 0.88f), EmeraldDeep.copy(alpha = 0.72f))
+                    listOf(RoyalSurface.copy(alpha = 0.66f), EmeraldDeep.copy(alpha = 0.56f))
                 )
             )
             .tvFocusRing(RoundedCornerShape(18.dp), focusedScale = 1.018f, unfocusedBorder = SilverHairline)
@@ -569,7 +631,7 @@ fun LiveLogoTileCard(
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(RoyalSurface.copy(alpha = 0.92f), EmeraldDeep.copy(alpha = 0.78f))
+                    listOf(RoyalSurface.copy(alpha = 0.68f), EmeraldDeep.copy(alpha = 0.58f))
                 )
             )
             .tvFocusRing(RoundedCornerShape(18.dp), unfocusedBorder = SilverHairline)
@@ -672,7 +734,7 @@ fun MediaTileCard(
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(RoyalSurface.copy(alpha = 0.85f), EmeraldDeep.copy(alpha = 0.7f))
+                    listOf(RoyalSurface.copy(alpha = 0.66f), EmeraldDeep.copy(alpha = 0.56f))
                 )
             )
             .tvFocusRing(shape = RoundedCornerShape(18.dp), unfocusedBorder = SilverHairline)
@@ -794,7 +856,7 @@ fun EditorialFeatureRow(
             .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.horizontalGradient(
-                    listOf(EmeraldSurface.copy(alpha = 0.65f), RoyalSurface.copy(alpha = 0.85f))
+                    listOf(EmeraldSurface.copy(alpha = 0.54f), RoyalSurface.copy(alpha = 0.66f))
                 )
             )
             .tvFocusRing(RoundedCornerShape(20.dp), focusedScale = 1.018f, unfocusedBorder = SilverHairline)

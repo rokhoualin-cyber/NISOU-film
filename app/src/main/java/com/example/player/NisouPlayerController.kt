@@ -92,12 +92,12 @@ private enum class AudioOutputMode {
     MUTED_VIDEO_ONLY
 }
 
-private enum class StreamTransport {
+internal enum class StreamTransport {
     OKHTTP,
     NATIVE_HTTP
 }
 
-private data class StreamAttemptSpec(
+internal data class StreamAttemptSpec(
     val url: String,
     val userAgent: String,
     val transport: StreamTransport,
@@ -105,6 +105,54 @@ private data class StreamAttemptSpec(
     val forceMimeType: Boolean,
     val extraHeaders: Map<String, String> = emptyMap()
 )
+
+/**
+ * Pure, testable planner for bounded recovery when an IPTV panel returns HTTP 456 or 458.
+ *
+ * - Stops immediately when panel diagnostics prove the account is blocked/expired or full.
+ * - Prefers containers allowed by `player_api.php` (`allowed_output_formats`).
+ * - Otherwise switches container (.m3u8 <-> .ts), transport (OkHttp <-> Native), and UA politely.
+ */
+internal object Http456RecoveryPlanner {
+    const val MAX_456_FALLBACK_ATTEMPTS = 3
+    const val SLOT_RELEASE_DELAY_MS = 600L
+
+    fun shouldStopForDiagnostics(diag: XtreamAccountDiagnostics?): Boolean =
+        diag != null && (diag.isConnectionsFull || diag.isAccountBlocked)
+
+    fun nextAttemptIndex(
+        plan: List<StreamAttemptSpec>,
+        currentIndex: Int,
+        attemptedIndices: Set<Int>,
+        allowedOutputFormats: List<String>
+    ): Int? {
+        if (plan.isEmpty()) return null
+        val current = plan.getOrNull(currentIndex)
+        val untried = plan.indices.filter { it !in attemptedIndices }
+        if (untried.isEmpty()) return null
+
+        val normAllowed = allowedOutputFormats.map { it.lowercase(Locale.ROOT).trim() }
+        val allowsTs = normAllowed.any { it == "ts" || it == "mpegts" }
+        val allowsHls = normAllowed.any { it == "m3u8" || it == "hls" }
+
+        fun urlFormatMatches(url: String, targetTs: Boolean): Boolean {
+            val clean = url.substringBefore('?').lowercase(Locale.ROOT)
+            return if (targetTs) clean.endsWith(".ts") || !clean.endsWith(".m3u8") else clean.endsWith(".m3u8")
+        }
+
+        return untried.maxByOrNull { idx ->
+            val spec = plan[idx]
+            var score = 0
+            if (allowsTs && !allowsHls && urlFormatMatches(spec.url, targetTs = true)) score += 100
+            if (allowsHls && !allowsTs && urlFormatMatches(spec.url, targetTs = false)) score += 100
+            if (current != null && spec.url != current.url) score += 40
+            if (current != null && spec.transport != current.transport) score += 20
+            if (current != null && spec.userAgent != current.userAgent) score += 10
+            // Preserve natural plan order on ties.
+            score * 10 - idx
+        }
+    }
+}
 
 internal fun isAudioTrackPlaybackFailure(
     errorCode: Int,
@@ -155,6 +203,11 @@ class NisouPlayerController(
     private var attemptPlan: List<StreamAttemptSpec> = emptyList()
     private var attemptIndex = 0
     private val triedLabels = mutableListOf<String>()
+    private val attemptedPlanIndices = mutableSetOf<Int>()
+    private var http456AttemptsUsed = 0
+    private var cachedDiagnosticsForLoad: XtreamAccountDiagnostics? = null
+    private var diagnosticsCheckedForLoad = false
+    private var stalkerReResolvedFor456 = false
     private val activeClients: MutableList<OkHttpClient> = mutableListOf()
     private var audioMode: AudioOutputMode = AudioOutputMode.STANDARD
     private var audioRecoveryStep = 0
@@ -459,7 +512,7 @@ class NisouPlayerController(
                         val alternateId = alt.id
                         _audioTracks.value = emptyList()
                         exoPlayer.prepare()
-                        val refreshedTracks = withTimeoutOrNull(6_000L) {
+                        val refreshedTracks = withTimeoutOrNull(2_500L) {
                             _audioTracks.first { options ->
                                 options.any { it.id == alternateId && it.group != null }
                             }
@@ -610,6 +663,120 @@ class NisouPlayerController(
             return
         }
 
+        // 1b) Bounded, diagnostic-aware compatibility recovery for HTTP 456 / 458:
+        // Many XUI/Xtream panels return 456 purely for container mismatch (.m3u8 vs .ts),
+        // rejected User-Agent, or expired Stalker create_link token.
+        // We check player_api.php FIRST and stop immediately if the account is blocked or full.
+        if (!isFatalAuthOrTls &&
+            (httpCode == 456 || httpCode == 458) &&
+            http456AttemptsUsed < Http456RecoveryPlanner.MAX_456_FALLBACK_ATTEMPTS &&
+            currentItem != null
+        ) {
+            val targetItem = currentItem!!
+            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val isStalkerTokenStream = onResolveStreamUrl != null &&
+                resolvedBaseUrl != null &&
+                resolvedBaseUrl != targetItem.streamUrl
+            _playbackState.value = PlaybackUiState.Reconnecting(
+                attempt = http456AttemptsUsed + 1,
+                maxAttempts = Http456RecoveryPlanner.MAX_456_FALLBACK_ATTEMPTS + 1,
+                detailLabel = "HTTP $httpCode · Checking account & format"
+            )
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                runCatching { exoPlayer.stop() }
+                evictAllSockets()
+
+                if (!diagnosticsCheckedForLoad && onDiagnoseAccount != null) {
+                    diagnosticsCheckedForLoad = true
+                    cachedDiagnosticsForLoad = runCatching {
+                        onDiagnoseAccount.invoke(targetItem)
+                    }.getOrNull()
+                }
+                if (released || currentItem?.id != targetItem.id) return@launch
+
+                val diag = cachedDiagnosticsForLoad
+                if (Http456RecoveryPlanner.shouldStopForDiagnostics(diag)) {
+                    _playbackState.value = PlaybackUiState.Error(
+                        code = mapped?.code ?: "HTTP_$httpCode",
+                        message = runCatching { RedactedLogger.redactText(mapped?.title ?: "Response code: $httpCode") }
+                            .getOrDefault("Response code: $httpCode"),
+                        suggestion = mapped?.suggestion.orEmpty(),
+                        httpStatusCode = httpCode,
+                        responseHeadersSummary = headersSummary,
+                        triedModes = triedLabels.toList(),
+                        accountDiagnostics = diag,
+                        isDiagnosingAccount = false
+                    )
+                    return@launch
+                }
+
+                // For Stalker/MAG portals, refresh the tokenized create_link URL once on HTTP 456.
+                if (isStalkerTokenStream && !stalkerReResolvedFor456) {
+                    stalkerReResolvedFor456 = true
+                    http456AttemptsUsed++
+                    delay(Http456RecoveryPlanner.SLOT_RELEASE_DELAY_MS)
+                    if (released || currentItem?.id != targetItem.id) return@launch
+                    val freshUrl = runCatching { onResolveStreamUrl.invoke(targetItem) }.getOrNull()
+                    if (!freshUrl.isNullOrBlank()) {
+                        resolvedBaseUrl = freshUrl
+                        attemptPlan = buildAttemptPlan(
+                            targetItem,
+                            freshUrl,
+                            settings.streamFormatPreference,
+                            settings.playerUserAgentPreset
+                        )
+                        attemptIndex = 0
+                        attemptedPlanIndices.clear()
+                        val first = attemptPlan.firstOrNull()
+                        if (first != null) {
+                            runCatching { prepareAttempt(targetItem, first, resumePos) }
+                                .onFailure { publishInitFailure(it) }
+                            return@launch
+                        }
+                    }
+                }
+
+                val allowedFormats = diag?.allowedOutputFormats.orEmpty()
+                val nextIdx = Http456RecoveryPlanner.nextAttemptIndex(
+                    plan = attemptPlan,
+                    currentIndex = attemptIndex,
+                    attemptedIndices = attemptedPlanIndices,
+                    allowedOutputFormats = allowedFormats
+                )
+                if (nextIdx != null) {
+                    http456AttemptsUsed++
+                    attemptIndex = nextIdx
+                    val nextSpec = attemptPlan[nextIdx]
+                    _playbackState.value = PlaybackUiState.Reconnecting(
+                        attempt = http456AttemptsUsed + 1,
+                        maxAttempts = Http456RecoveryPlanner.MAX_456_FALLBACK_ATTEMPTS + 1,
+                        detailLabel = nextSpec.label
+                    )
+                    delay(Http456RecoveryPlanner.SLOT_RELEASE_DELAY_MS)
+                    if (!released && currentItem?.id == targetItem.id) {
+                        runCatching { prepareAttempt(targetItem, nextSpec, resumePos) }
+                            .onFailure { publishInitFailure(it) }
+                    }
+                    return@launch
+                }
+
+                // All bounded compatibility attempts exhausted — report error cleanly with diagnostics.
+                _playbackState.value = PlaybackUiState.Error(
+                    code = mapped?.code ?: "HTTP_$httpCode",
+                    message = runCatching { RedactedLogger.redactText(mapped?.title ?: "Response code: $httpCode") }
+                        .getOrDefault("Response code: $httpCode"),
+                    suggestion = mapped?.suggestion.orEmpty(),
+                    httpStatusCode = httpCode,
+                    responseHeadersSummary = headersSummary,
+                    triedModes = triedLabels.toList(),
+                    accountDiagnostics = diag,
+                    isDiagnosingAccount = false
+                )
+            }
+            return
+        }
+
         // 2) Only retry transient network/read errors — NEVER hammer HTTP 456/458/401/403/404/406/DNS/TLS!
         val isTransientRetryable = !isFatalAuthOrTls &&
             httpCode != 456 && httpCode != 458 &&
@@ -651,7 +818,8 @@ class NisouPlayerController(
         }
         val safeDetail = runCatching { RedactedLogger.redactText(detail) }
             .getOrDefault("Stream playback failed (${error.errorCodeName}).")
-        val shouldDiagnose = (httpCode == 456 || httpCode == 458 || httpCode == 403 || httpCode == 512) &&
+        val shouldDiagnose = !diagnosticsCheckedForLoad &&
+            (httpCode == 456 || httpCode == 458 || httpCode == 403 || httpCode == 512) &&
             onDiagnoseAccount != null && currentItem != null
 
         val errState = PlaybackUiState.Error(
@@ -661,17 +829,20 @@ class NisouPlayerController(
             httpStatusCode = httpCode,
             responseHeadersSummary = headersSummary,
             triedModes = triedLabels.toList(),
+            accountDiagnostics = cachedDiagnosticsForLoad,
             isDiagnosingAccount = shouldDiagnose
         )
         _playbackState.value = errState
 
         if (shouldDiagnose) {
+            diagnosticsCheckedForLoad = true
             val targetItem = currentItem ?: return
             diagJob?.cancel()
             diagJob = scope.launch {
                 val diag = runCatching {
                     onDiagnoseAccount.invoke(targetItem)
                 }.getOrNull()
+                cachedDiagnosticsForLoad = diag
                 val current = _playbackState.value
                 if (current is PlaybackUiState.Error) {
                     _playbackState.value = current.copy(
@@ -707,6 +878,11 @@ class NisouPlayerController(
         reconnectJob?.cancel()
         diagJob?.cancel()
         triedLabels.clear()
+        attemptedPlanIndices.clear()
+        http456AttemptsUsed = 0
+        cachedDiagnosticsForLoad = null
+        diagnosticsCheckedForLoad = false
+        stalkerReResolvedFor456 = false
         triedAudioTrackIds.clear()
         audioRecoveryStep = if (audioMode == AudioOutputMode.SAFE_STEREO_PCM) 1 else 0
         if (audioMode == AudioOutputMode.MUTED_VIDEO_ONLY) {
@@ -729,7 +905,13 @@ class NisouPlayerController(
         val resolver = onResolveStreamUrl
         if (resolver != null) {
             reconnectJob = scope.launch {
-                val resolved = runCatching { resolver(item) }.getOrDefault(item.streamUrl)
+                val resolved = try {
+                    resolver(item)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    item.streamUrl
+                }
                 if (released || currentItem?.id != item.id) return@launch
                 resolvedBaseUrl = resolved
                 val base = resolved.ifBlank { item.streamUrl }
@@ -869,6 +1051,7 @@ class NisouPlayerController(
     }
 
     private fun prepareAttempt(item: MediaItemUi, spec: StreamAttemptSpec, resumePositionMs: Long) {
+        attemptedPlanIndices.add(attemptIndex)
         if (spec.label !in triedLabels) {
             triedLabels.add(spec.label)
         }
@@ -913,16 +1096,17 @@ class NisouPlayerController(
             StreamTransport.NATIVE_HTTP -> {
                 val connectMs = settings.connectionTimeoutSec.coerceIn(5, 45) * 1000
                 val readMs = maxOf(settings.connectionTimeoutSec, 25).coerceIn(10, 60) * 1000
+                val nativeProps = buildMap<String, String> {
+                    put("Accept", "*/*")
+                    put("Accept-Encoding", "identity")
+                    putAll(spec.extraHeaders)
+                }
                 DefaultHttpDataSource.Factory()
                     .setUserAgent(spec.userAgent)
                     .setConnectTimeoutMs(connectMs)
                     .setReadTimeoutMs(readMs)
                     .setAllowCrossProtocolRedirects(true)
-                    .apply {
-                        if (spec.extraHeaders.isNotEmpty()) {
-                            setDefaultRequestProperties(spec.extraHeaders)
-                        }
-                    }
+                    .setDefaultRequestProperties(nativeProps)
             }
         }
 

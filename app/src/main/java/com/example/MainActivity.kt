@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -15,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.epg.EpgReminderReceiver
 import com.example.ui.navigation.NisouAppRoot
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.Nisou4kTheme
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         viewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
+        handleReminderIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -56,6 +59,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReminderIntent(intent)
+    }
+
+    private fun handleReminderIntent(intent: Intent?) {
+        if (intent == null || !::viewModel.isInitialized) return
+        val subId = intent.getLongExtra(EpgReminderReceiver.EXTRA_OPEN_SUB_ID, -1L)
+        val itemId = intent.getStringExtra(EpgReminderReceiver.EXTRA_OPEN_ITEM_ID).orEmpty()
+        if (subId > 0L && itemId.isNotBlank()) {
+            intent.removeExtra(EpgReminderReceiver.EXTRA_OPEN_SUB_ID)
+            intent.removeExtra(EpgReminderReceiver.EXTRA_OPEN_ITEM_ID)
+            viewModel.markSplashFinished()
+            viewModel.openChannelFromNotification(subId, itemId)
         }
     }
 

@@ -148,27 +148,6 @@ fun GoldenOrbitRightRail(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
-    // Single lightweight shared orbit clock (only rendered on the focused item)
-    val orbitTransition = rememberInfiniteTransition(label = "golden_orbit_clock")
-    val orbitAngle by orbitTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "golden_orbit_angle"
-    )
-    val shimmerPulse by orbitTransition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "golden_orbit_pulse"
-    )
-
     // Focus bookkeeping to preserve exact focus & prevent jumps on fast D-pad moves or Back
     val focusRequesters = remember {
         allSections.associateWith { FocusRequester() }
@@ -176,6 +155,36 @@ fun GoldenOrbitRightRail(
     var focusedSection by remember { mutableStateOf<AppSection?>(null) }
     var lastFocusedSection by remember { mutableStateOf(currentSection) }
     val itemCentersRootY = remember { mutableStateMapOf<AppSection, Float>() }
+
+    // Lightweight orbit clock runs ONLY while a rail item has D-pad focus (0% idle churn on touch/idle).
+    val orbitAngle: Float
+    val shimmerPulse: Float
+    if (focusedSection != null) {
+        val orbitTransition = rememberInfiniteTransition(label = "golden_orbit_clock")
+        val animAngle by orbitTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "golden_orbit_angle"
+        )
+        val animPulse by orbitTransition.animateFloat(
+            initialValue = 0.78f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "golden_orbit_pulse"
+        )
+        orbitAngle = animAngle
+        shimmerPulse = animPulse
+    } else {
+        orbitAngle = 0f
+        shimmerPulse = 0.90f
+    }
     var railRootTopY by remember { mutableFloatStateOf(0f) }
     var railContainerHeightPx by remember { mutableIntStateOf(0) }
 

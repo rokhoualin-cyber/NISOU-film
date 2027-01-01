@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.ConnectedTv
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
@@ -27,7 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
 
 /**
- * All 21 sections of NISOU4K (original 20 sections + independent NISOU KIDS hub).
+ * All 22 sections of NISOU4K (includes independent NISOU KIDS hub and Free TV channels).
  */
 enum class AppSection(
     val route: String,
@@ -40,6 +41,7 @@ enum class AppSection(
     LIVE_TV("live_tv", R.string.sec_live_tv, Icons.Rounded.LiveTv, SectionGroup.PRIMARY, "LIVE_TV"),
     MOVIES("movies", R.string.sec_movies, Icons.Rounded.Movie, SectionGroup.PRIMARY, "MOVIES"),
     SERIES("series", R.string.sec_series, Icons.Rounded.Tv, SectionGroup.PRIMARY, "SERIES"),
+    FREE_TV("free_tv", R.string.sec_free_tv, Icons.Rounded.ConnectedTv, SectionGroup.PRIMARY, "FREE_TV"),
 
     SPORTS("sports", R.string.sec_sports, Icons.Rounded.SportsSoccer, SectionGroup.CATEGORIES, "SPORTS"),
     KIDS("kids", R.string.sec_kids, Icons.Rounded.ChildCare, SectionGroup.CATEGORIES, "KIDS"),

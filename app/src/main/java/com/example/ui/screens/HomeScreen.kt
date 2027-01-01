@@ -124,9 +124,10 @@ fun HomeScreen(
 ) {
     val editorialSlides = remember {
         listOf(
-            HeroSlide(R.drawable.img_royal_hero, "4K / 8K ROYAL CINEMA", AppSection.CINEMA, GoldPrimary),
-            HeroSlide(R.drawable.img_emerald_cinema, "HDR10 · DOLBY READY", AppSection.MOVIES, EmeraldGlow),
-            HeroSlide(R.drawable.img_royal_arena, "LIVE ARENA BROADCAST", AppSection.SPORTS, RoyalHighlight)
+            HeroSlide(R.drawable.img_cinema_bg_royal, "4K / 8K ROYAL CINEMA", AppSection.CINEMA, GoldPrimary),
+            HeroSlide(R.drawable.img_cinema_bg_movies, "HDR10 · DOLBY READY", AppSection.MOVIES, EmeraldGlow),
+            HeroSlide(R.drawable.img_cinema_bg_sports, "LIVE ARENA BROADCAST", AppSection.SPORTS, RoyalHighlight),
+            HeroSlide(R.drawable.img_cinema_bg_emerald, "AURORA LIVE TV", AppSection.LIVE_TV, EmeraldBright)
         )
     }
     // Real featured titles from the user's library rotate in the hero banner; editorial artwork
@@ -137,9 +138,9 @@ fun HomeScreen(
             .take(5)
         pool.map { item ->
             val (res, accent, section) = when (item.mediaType) {
-                MediaType.MOVIE -> Triple(R.drawable.img_emerald_cinema, GoldPrimary, AppSection.MOVIES)
-                MediaType.SERIES -> Triple(R.drawable.img_royal_hero, GoldBright, AppSection.SERIES)
-                MediaType.LIVE -> Triple(R.drawable.img_royal_arena, RoyalHighlight, AppSection.LIVE_TV)
+                MediaType.MOVIE -> Triple(R.drawable.img_cinema_bg_movies, GoldPrimary, AppSection.MOVIES)
+                MediaType.SERIES -> Triple(R.drawable.img_cinema_bg_royal, GoldBright, AppSection.SERIES)
+                MediaType.LIVE -> Triple(R.drawable.img_cinema_bg_emerald, RoyalHighlight, AppSection.LIVE_TV)
             }
             HeroSlide(res, item.mediaType.name, section, accent, item)
         }
@@ -158,14 +159,6 @@ fun HomeScreen(
         }
     }
 
-    val kenBurns = rememberInfiniteTransition(label = "hero_ken_burns")
-    val zoom by kenBurns.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "zoom"
-    )
-
     val activeSlide = slides[slideIndex.coerceIn(0, slides.lastIndex)]
     val featuredItem = activeSlide.item
     val featuredResumeFraction = featuredItem?.let { item ->
@@ -176,16 +169,16 @@ fun HomeScreen(
 
     val editorialPortals = remember {
         listOf(
-            Triple(AppSection.LIVE_TV, R.drawable.img_royal_arena, RoyalSurface),
-            Triple(AppSection.MOVIES, R.drawable.img_emerald_cinema, EmeraldDeep),
-            Triple(AppSection.SERIES, R.drawable.img_royal_hero, RoyalDeep),
-            Triple(AppSection.SPORTS, R.drawable.img_royal_arena, EmeraldAbyss),
-            Triple(AppSection.CINEMA, R.drawable.img_royal_hero, RoyalSurface),
-            Triple(AppSection.DOCUMENTARIES, R.drawable.img_emerald_cinema, EmeraldDeep),
-            Triple(AppSection.ARABIC, R.drawable.img_royal_hero, RoyalDeep),
-            Triple(AppSection.FRENCH, R.drawable.img_emerald_cinema, RoyalSurface),
-            Triple(AppSection.KIDS, R.drawable.img_royal_arena, EmeraldDeep),
-            Triple(AppSection.INTERNATIONAL, R.drawable.img_royal_hero, RoyalMidnight)
+            Triple(AppSection.LIVE_TV, R.drawable.img_cinema_bg_emerald, RoyalSurface),
+            Triple(AppSection.MOVIES, R.drawable.img_cinema_bg_movies, EmeraldDeep),
+            Triple(AppSection.SERIES, R.drawable.img_cinema_bg_royal, RoyalDeep),
+            Triple(AppSection.SPORTS, R.drawable.img_cinema_bg_sports, EmeraldAbyss),
+            Triple(AppSection.CINEMA, R.drawable.img_cinema_bg_movies, RoyalSurface),
+            Triple(AppSection.DOCUMENTARIES, R.drawable.img_cinema_bg_emerald, EmeraldDeep),
+            Triple(AppSection.ARABIC, R.drawable.img_cinema_bg_royal, RoyalDeep),
+            Triple(AppSection.FRENCH, R.drawable.img_cinema_bg_emerald, RoyalSurface),
+            Triple(AppSection.KIDS, R.drawable.img_nisou_kids_hero, EmeraldDeep),
+            Triple(AppSection.INTERNATIONAL, R.drawable.img_cinema_bg_royal, RoyalMidnight)
         )
     }
 
@@ -197,14 +190,14 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {
-        // FULL-BLEED ANIMATED CINEMATIC HERO STAGE
+        // FULL-BLEED CINEMATIC HERO STAGE
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(440.dp)
             ) {
-                Crossfade(targetState = activeSlide, animationSpec = tween(900), label = "hero_bg") { slide ->
+                Crossfade(targetState = activeSlide, animationSpec = tween(500), label = "hero_bg") { slide ->
                     val previewPainter = if (LocalInspectionMode.current) painterResource(slide.backdropRes) else null
                     val model: Any = slide.item?.logoUrl?.takeIf { it.isNotBlank() }
                         ?: slide.backdropRes
@@ -214,26 +207,21 @@ fun HomeScreen(
                         placeholder = previewPainter,
                         error = previewPainter,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = zoom
-                                scaleY = zoom
-                            }
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
-                // Deep Royal Blue -> Emerald cinema vignette
+                // Luminous Royal Sapphire -> Emerald glass vignette (seamless blend into live wallpaper)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    RoyalMidnight.copy(alpha = 0.55f),
+                                    RoyalMidnight.copy(alpha = 0.28f),
                                     Color.Transparent,
-                                    RoyalDeep.copy(alpha = 0.85f),
-                                    RoyalMidnight
+                                    RoyalDeep.copy(alpha = 0.50f),
+                                    RoyalMidnight.copy(alpha = 0.72f)
                                 )
                             )
                         )
@@ -244,8 +232,8 @@ fun HomeScreen(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    RoyalMidnight.copy(alpha = 0.90f),
-                                    RoyalMidnight.copy(alpha = 0.42f),
+                                    RoyalMidnight.copy(alpha = 0.62f),
+                                    RoyalMidnight.copy(alpha = 0.22f),
                                     Color.Transparent
                                 )
                             )
@@ -516,9 +504,9 @@ fun HomeScreen(
                                     .background(
                                         Brush.verticalGradient(
                                             listOf(
-                                                tint.copy(alpha = 0.25f),
-                                                RoyalMidnight.copy(alpha = 0.45f),
-                                                RoyalMidnight.copy(alpha = 0.94f)
+                                                tint.copy(alpha = 0.14f),
+                                                RoyalMidnight.copy(alpha = 0.26f),
+                                                RoyalMidnight.copy(alpha = 0.80f)
                                             )
                                         )
                                     )

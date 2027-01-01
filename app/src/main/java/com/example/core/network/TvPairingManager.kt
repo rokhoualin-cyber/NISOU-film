@@ -47,6 +47,12 @@ data class TvPairingPayload(
         put("exp", expiresAtEpochMs)
     }.toString()
 
+    /**
+     * Scannable LAN URL for ANY phone camera app (opens the built-in mobile entry form).
+     * Never embeds the 6-digit PIN or any subscription credentials.
+     */
+    fun toWebPairUrl(): String = "http://$host:$port${TvPairingServer.FORM_PATH}?token=$token"
+
     companion object {
         const val PAIRING_APP_ID = "NISOU4K_PAIR"
         const val PAIRING_VERSION = 1
@@ -57,6 +63,11 @@ data class TvPairingPayload(
             val trimmed = raw
                 .replace(Regex("[\u200B-\u200F\u202A-\u202E\uFEFF]"), "")
                 .trim()
+            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                return parseWebPairUrl(trimmed, allowLoopback = allowLoopback)
+            }
             if (!trimmed.startsWith("{")) return null
             val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
             if (obj.optString("app") != PAIRING_APP_ID) return null
@@ -70,6 +81,29 @@ data class TvPairingPayload(
             if (!TOKEN_REGEX.matches(token) || !PIN_REGEX.matches(pin) || exp <= 0L) return null
             val resolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
             if (!isPrivateLanAddress(resolved, allowLoopback = allowLoopback)) return null
+            return TvPairingPayload(
+                host = host,
+                port = port,
+                token = token.lowercase(Locale.US),
+                pin = pin,
+                expiresAtEpochMs = exp
+            )
+        }
+
+        private fun parseWebPairUrl(rawUrl: String, allowLoopback: Boolean): TvPairingPayload? {
+            val uri = runCatching { java.net.URI(rawUrl) }.getOrNull() ?: return null
+            val host = uri.host?.trim().orEmpty()
+            val port = uri.port
+            if (host.isBlank() || port !in 1..65535) return null
+            val resolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
+            if (!isPrivateLanAddress(resolved, allowLoopback = allowLoopback)) return null
+            val params = TvPairingServer.parseFormParams(uri.rawQuery.orEmpty())
+            val token = params["token"].orEmpty().trim()
+            if (!TOKEN_REGEX.matches(token)) return null
+            // PIN may be omitted in QR URLs so the user confirms it from the TV screen.
+            val pin = params["pin"].orEmpty().trim().takeIf { PIN_REGEX.matches(it) } ?: "000000"
+            val exp = params["exp"]?.toLongOrNull()?.takeIf { it > 0L }
+                ?: (System.currentTimeMillis() + TvPairingServer.DEFAULT_TTL_MS)
             return TvPairingPayload(
                 host = host,
                 port = port,
@@ -255,7 +289,30 @@ class TvPairingServer(
                     return
                 }
                 val method = parts[0].uppercase(Locale.US)
-                val path = parts[1].substringBefore("?")
+                val fullTarget = parts[1]
+                val path = fullTarget.substringBefore("?")
+                val rawQuery = if ('?' in fullTarget) fullTarget.substringAfter("?") else ""
+
+                // 1) GET /pair?token=... -> Mobile browser subscription entry form (works with ANY phone camera!)
+                if (method == "GET" && (path == FORM_PATH || path == "/")) {
+                    val headers = readHeaders(input) ?: run {
+                        writeJsonResponse(out, 400, "Bad Request", """{"ok":false,"error":"bad_headers"}""")
+                        return
+                    }
+                    if (consumedOrRevoked.get() || session.isExpired(clock())) {
+                        writeHtmlResponse(out, 410, "Gone", renderStatusHtml("Session Expired", "Please generate a new QR code on your TV.", isError = true))
+                        return
+                    }
+                    val queryParams = parseFormParams(rawQuery)
+                    val queryToken = queryParams["token"].orEmpty().trim().ifBlank { headers["x-pair-token"].orEmpty().trim() }
+                    if (!constantTimeEquals(queryToken.lowercase(Locale.US), session.token.lowercase(Locale.US))) {
+                        writeHtmlResponse(out, 401, "Unauthorized", renderStatusHtml("Invalid Pairing Link", "Scan the QR code shown on your TV again.", isError = true))
+                        return
+                    }
+                    writeHtmlResponse(out, 200, "OK", renderEntryFormHtml(session.token))
+                    return
+                }
+
                 if (path != PAIR_PATH) {
                     writeJsonResponse(out, 404, "Not Found", """{"ok":false,"error":"not_found"}""")
                     return
@@ -270,8 +327,15 @@ class TvPairingServer(
                     return
                 }
 
+                val contentType = headers["content-type"].orEmpty().lowercase(Locale.US)
+                val isFormSubmit = "application/x-www-form-urlencoded" in contentType
+
                 if (consumedOrRevoked.get() || session.isExpired(clock())) {
-                    writeJsonResponse(out, 410, "Gone", """{"ok":false,"error":"expired_or_revoked"}""")
+                    if (isFormSubmit) {
+                        writeHtmlResponse(out, 410, "Gone", renderStatusHtml("Session Expired", "Generate a new QR code on your TV and try again.", isError = true))
+                    } else {
+                        writeJsonResponse(out, 410, "Gone", """{"ok":false,"error":"expired_or_revoked"}""")
+                    }
                     return
                 }
 
@@ -281,7 +345,11 @@ class TvPairingServer(
                     return
                 }
                 if (contentLength > MAX_BODY_BYTES) {
-                    writeJsonResponse(out, 413, "Payload Too Large", """{"ok":false,"error":"too_large"}""")
+                    if (isFormSubmit) {
+                        writeHtmlResponse(out, 413, "Payload Too Large", renderStatusHtml("Payload Too Large", "Subscription details exceed the 16 KB limit.", isError = true))
+                    } else {
+                        writeJsonResponse(out, 413, "Payload Too Large", """{"ok":false,"error":"too_large"}""")
+                    }
                     return
                 }
 
@@ -291,14 +359,17 @@ class TvPairingServer(
                 }
                 val rawBody = String(bodyBytes, StandardCharsets.UTF_8)
 
-                // Support wrapper JSON {token, pin, payload} or headers X-Pair-Token / X-Pair-Pin + raw body
-                val headerToken = headers["x-pair-token"].orEmpty().trim()
-                val headerPin = headers["x-pair-pin"].orEmpty().trim()
-                var providedToken = headerToken
-                var providedPin = headerPin
+                // Support: (a) HTML form POST from phone browser, (b) JSON wrapper {token, pin, payload}, or (c) X-Pair-* headers + raw payload
+                var providedToken = headers["x-pair-token"].orEmpty().trim()
+                var providedPin = headers["x-pair-pin"].orEmpty().trim()
                 var subscriptionRaw = rawBody
 
-                if (rawBody.trimStart().startsWith("{")) {
+                if (isFormSubmit) {
+                    val form = parseFormParams(rawBody)
+                    if (providedToken.isBlank()) providedToken = form["token"].orEmpty().trim()
+                    if (providedPin.isBlank()) providedPin = form["pin"].orEmpty().trim()
+                    subscriptionRaw = buildPayloadFromForm(form)
+                } else if (rawBody.trimStart().startsWith("{")) {
                     val obj = runCatching { JSONObject(rawBody) }.getOrNull()
                     if (obj != null && obj.has("payload")) {
                         if (providedToken.isBlank()) providedToken = obj.optString("token").trim()
@@ -317,27 +388,52 @@ class TvPairingServer(
                 )
                 val pinOk = constantTimeEquals(providedPin, session.pin)
                 if (!tokenOk || !pinOk) {
-                    writeJsonResponse(out, 401, "Unauthorized", """{"ok":false,"error":"unauthorized"}""")
+                    if (isFormSubmit) {
+                        writeHtmlResponse(out, 401, "Unauthorized", renderStatusHtml("Invalid PIN", "Check the 6-digit PIN displayed on your TV screen and try again.", isError = true))
+                    } else {
+                        writeJsonResponse(out, 401, "Unauthorized", """{"ok":false,"error":"unauthorized"}""")
+                    }
                     return
                 }
 
                 val parsed = QrTransferCodec.parseTransferString(subscriptionRaw)
                 if (parsed == null) {
-                    writeJsonResponse(out, 400, "Bad Request", """{"ok":false,"error":"invalid_payload"}""")
+                    if (isFormSubmit) {
+                        writeHtmlResponse(out, 400, "Bad Request", renderStatusHtml("Invalid Subscription", "Please enter a valid HTTP/HTTPS server URL or playlist link.", isError = true))
+                    } else {
+                        writeJsonResponse(out, 400, "Bad Request", """{"ok":false,"error":"invalid_payload"}""")
+                    }
                     return
                 }
 
                 if (!consumedOrRevoked.compareAndSet(false, true)) {
-                    writeJsonResponse(out, 410, "Gone", """{"ok":false,"error":"already_used"}""")
+                    if (isFormSubmit) {
+                        writeHtmlResponse(out, 410, "Gone", renderStatusHtml("Already Used", "This pairing session was already completed.", isError = true))
+                    } else {
+                        writeJsonResponse(out, 410, "Gone", """{"ok":false,"error":"already_used"}""")
+                    }
                     return
                 }
 
-                val ack = JSONObject().apply {
-                    put("ok", true)
-                    put("name", parsed.name)
-                    put("type", parsed.type.name)
-                }.toString()
-                writeJsonResponse(out, 200, "OK", ack)
+                if (isFormSubmit) {
+                    writeHtmlResponse(
+                        out,
+                        200,
+                        "OK",
+                        renderStatusHtml(
+                            "Sent to TV!",
+                            "\"${escapeHtml(parsed.name)}\" (${escapeHtml(parsed.type.label)}) was delivered to your TV and is syncing now.",
+                            isError = false
+                        )
+                    )
+                } else {
+                    val ack = JSONObject().apply {
+                        put("ok", true)
+                        put("name", parsed.name)
+                        put("type", parsed.type.name)
+                    }.toString()
+                    writeJsonResponse(out, 200, "OK", ack)
+                }
 
                 Log.i(TAG, "Received paired subscription type=${parsed.type.name}")
                 runCatching { serverSock.close() }
@@ -345,6 +441,124 @@ class TvPairingServer(
                 onSubscriptionReceived?.invoke(parsed)
             }
         }
+    }
+
+    private fun buildPayloadFromForm(form: Map<String, String>): String {
+        val rawLink = form["raw_link"].orEmpty().trim()
+        val typeStr = form["type"].orEmpty().trim().uppercase(Locale.US)
+        val serverUrl = form["url"].orEmpty().trim()
+        if (rawLink.isNotBlank() && serverUrl.isBlank()) {
+            return rawLink
+        }
+        val type = ProtocolType.entries.firstOrNull { it.name == typeStr } ?: ProtocolType.XTREAM
+        val name = form["name"].orEmpty().trim().ifBlank { "${type.label} Subscription" }
+        val user = form["user"].orEmpty().trim()
+        val pass = form["pass"].orEmpty()
+        val mac = form["mac"].orEmpty().trim()
+        return QrTransferCodec.encodePayload(
+            name = name,
+            type = type,
+            serverUrl = serverUrl,
+            username = user,
+            password = pass,
+            macAddress = mac
+        )
+    }
+
+    private fun renderEntryFormHtml(token: String): String {
+        val safeToken = escapeHtml(token)
+        return """
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>NISOU4K · Send Subscription to TV</title>
+              <style>
+                *{box-sizing:border-box}
+                body{margin:0;padding:18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(160deg,#081426,#0A2438 55%,#072824);color:#F3F6FA;min-height:100vh}
+                .card{max-width:460px;margin:0 auto;background:rgba(13,31,54,.92);border:1px solid rgba(212,175,55,.5);border-radius:20px;padding:20px;box-shadow:0 16px 40px rgba(0,0,0,.45)}
+                h1{margin:0 0 4px;font-size:22px;color:#F5D77A;text-align:center}
+                p.sub{margin:0 0 18px;font-size:13px;color:#9CE8CE;text-align:center}
+                label{display:block;font-size:12px;color:#D8E2EE;margin:10px 0 4px;font-weight:600}
+                input,select{width:100%;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:#071222;color:#fff;font-size:15px}
+                input:focus,select:focus{outline:none;border-color:#D4AF37}
+                .pin{letter-spacing:6px;text-align:center;font-size:20px;font-weight:700;color:#F5D77A}
+                .hidden{display:none}
+                button{width:100%;margin-top:18px;padding:14px;border:0;border-radius:999px;background:#D4AF37;color:#081426;font-size:16px;font-weight:800;cursor:pointer}
+                .note{margin-top:12px;font-size:11px;color:#9BB0C9;text-align:center}
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h1>NISOU4K · TV</h1>
+                <p class="sub">أدخل بيانات الاشتراك ثم أرسلها للتلفاز · Enter subscription details</p>
+                <form method="POST" action="$PAIR_PATH">
+                  <input type="hidden" name="token" value="$safeToken">
+                  <label>رمز PIN الظاهر على التلفاز (6 أرقام)</label>
+                  <input class="pin" type="text" name="pin" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="000000" required>
+                  <label>نوع الاشتراك · Protocol</label>
+                  <select id="type" name="type">
+                    <option value="XTREAM">Xtream Codes</option>
+                    <option value="M3U">M3U Link</option>
+                    <option value="M3U8">M3U8 (HLS)</option>
+                    <option value="STALKER">Stalker / MAG</option>
+                  </select>
+                  <label>اسم الاشتراك · Name</label>
+                  <input type="text" name="name" placeholder="My IPTV">
+                  <label>رابط السيرفر أو القائمة · Server / Playlist URL</label>
+                  <input type="url" name="url" placeholder="http://example.com:8080" dir="ltr" required>
+                  <div id="xtreamFields">
+                    <label>اسم المستخدم · Username</label>
+                    <input type="text" name="user" dir="ltr" autocomplete="off">
+                    <label>كلمة المرور · Password</label>
+                    <input type="password" name="pass" dir="ltr" autocomplete="off">
+                  </div>
+                  <div id="stalkerFields" class="hidden">
+                    <label>عنوان MAC · MAC Address</label>
+                    <input type="text" name="mac" placeholder="00:1A:79:XX:XX:XX" dir="ltr">
+                  </div>
+                  <button type="submit">إرسال إلى التلفاز · Send to TV</button>
+                </form>
+                <p class="note">اتصال محلي مباشر عبر Wi-Fi فقط · Local LAN only</p>
+              </div>
+              <script>
+                var sel=document.getElementById('type');
+                function sync(){
+                  document.getElementById('xtreamFields').className=sel.value==='XTREAM'?'':'hidden';
+                  document.getElementById('stalkerFields').className=sel.value==='STALKER'?'':'hidden';
+                }
+                sel.addEventListener('change',sync);sync();
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun renderStatusHtml(title: String, message: String, isError: Boolean): String {
+        val accent = if (isError) "#FF6B6B" else "#48E5B5"
+        return """
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>NISOU4K · ${escapeHtml(title)}</title>
+              <style>
+                body{margin:0;padding:24px;display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(160deg,#081426,#0A2438 55%,#072824);color:#F3F6FA}
+                .box{max-width:420px;width:100%;background:rgba(13,31,54,.94);border:1px solid $accent;border-radius:20px;padding:24px;text-align:center}
+                h1{margin:0 0 10px;color:$accent;font-size:22px}
+                p{margin:0;font-size:15px;line-height:1.5;color:#DCE5EF}
+              </style>
+            </head>
+            <body>
+              <div class="box">
+                <h1>${escapeHtml(title)}</h1>
+                <p>${escapeHtml(message)}</p>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     private fun readHeaders(input: BufferedInputStream): Map<String, String>? {
@@ -406,6 +620,23 @@ class TvPairingServer(
         out.flush()
     }
 
+    private fun writeHtmlResponse(out: OutputStream, statusCode: Int, reason: String, html: String) {
+        val body = html.toByteArray(StandardCharsets.UTF_8)
+        val header = buildString {
+            append("HTTP/1.1 ").append(statusCode).append(' ').append(reason).append("\r\n")
+            append("Content-Type: text/html; charset=utf-8\r\n")
+            append("Content-Length: ").append(body.size).append("\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'\r\n")
+            append("Connection: close\r\n")
+            append("\r\n")
+        }.toByteArray(StandardCharsets.US_ASCII)
+        out.write(header)
+        out.write(body)
+        out.flush()
+    }
+
     private fun generateHexToken(numBytes: Int): String {
         val bytes = ByteArray(numBytes)
         secureRandom.nextBytes(bytes)
@@ -434,6 +665,7 @@ class TvPairingServer(
 
     companion object {
         private const val TAG = "TvPairingServer"
+        const val FORM_PATH = "/pair"
         const val PAIR_PATH = "/pair/subscription"
         const val DEFAULT_TTL_MS = 5 * 60_000L
         const val MAX_BODY_BYTES = 16_384
@@ -441,6 +673,36 @@ class TvPairingServer(
         private const val MAX_HEADERS = 64
         private const val MAX_HEADERS_BYTES = 8192
         private const val CLIENT_SO_TIMEOUT_MS = 5_000
+
+        internal fun parseFormParams(raw: String): Map<String, String> {
+            if (raw.isBlank()) return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            for (pair in raw.split("&")) {
+                val idx = pair.indexOf('=')
+                if (idx <= 0) continue
+                val key = runCatching {
+                    java.net.URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                }.getOrDefault("").lowercase(Locale.US)
+                val value = runCatching {
+                    java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                }.getOrDefault("")
+                if (key.isNotEmpty()) out[key] = value
+            }
+            return out
+        }
+
+        private fun escapeHtml(raw: String): String = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    '&' -> append("&amp;")
+                    '<' -> append("&lt;")
+                    '>' -> append("&gt;")
+                    '"' -> append("&quot;")
+                    '\'' -> append("&#39;")
+                    else -> append(ch)
+                }
+            }
+        }
     }
 }
 
