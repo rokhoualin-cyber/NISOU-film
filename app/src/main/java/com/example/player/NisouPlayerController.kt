@@ -98,7 +98,9 @@ internal enum class StreamTransport {
     NATIVE_HTTP
 }
 
-internal data class StreamAttemptSpec(
+internal private const val STALKER_COOKIE_HOST_HEADER = "X-Nisou-Stalker-Cookie-Host"
+
+data class StreamAttemptSpec(
     val url: String,
     val userAgent: String,
     val transport: StreamTransport,
@@ -397,7 +399,20 @@ class NisouPlayerController(
             forceHttp11 = true,
             disableGzip = true,
             allowHttpToHttpsRedirect = true
-        )
+        ).newBuilder()
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val cookieHost = request.header(STALKER_COOKIE_HOST_HEADER)
+                val builder = request.newBuilder().removeHeader(STALKER_COOKIE_HOST_HEADER)
+                // Redirects are checked per network exchange; portal cookies never leave their host.
+                if (!cookieHost.isNullOrBlank() &&
+                    !cookieHost.equals(request.url.host, ignoreCase = true)
+                ) {
+                    builder.removeHeader("Cookie")
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
         activeClients.add(client)
         return client
     }
@@ -1155,7 +1170,14 @@ class NisouPlayerController(
         preferredFormat: StreamFormatPreference,
         preferredUa: PlayerUserAgentPreset
     ): List<StreamAttemptSpec> {
-        val extraHeaders = item.httpHeaders.filterKeys { !it.equals("User-Agent", true) }
+        val extraHeaders = item.httpHeaders
+            .filterKeys { !it.equals("User-Agent", true) }
+            .toMutableMap()
+        if (extraHeaders.keys.any { it.equals("Cookie", true) }) {
+            val cookieHost = runCatching { java.net.URL(effectiveUrl).host }.getOrNull()
+            if (!cookieHost.isNullOrBlank()) extraHeaders[STALKER_COOKIE_HOST_HEADER] = cookieHost
+            else extraHeaders.keys.filter { it.equals("Cookie", true) }.forEach(extraHeaders::remove)
+        }
         val playlistUa = item.httpHeaders.entries
             .firstOrNull { it.key.equals("User-Agent", true) }?.value?.takeIf { it.isNotBlank() }
 
@@ -1307,7 +1329,9 @@ class NisouPlayerController(
                 val nativeProps = buildMap<String, String> {
                     put("Accept", "*/*")
                     put("Accept-Encoding", "identity")
-                    putAll(spec.extraHeaders)
+                    putAll(spec.extraHeaders.filterKeys {
+                        !it.equals("Cookie", true) && !it.equals(STALKER_COOKIE_HOST_HEADER, true)
+                    })
                 }
                 DefaultHttpDataSource.Factory()
                     .setUserAgent(spec.userAgent)
