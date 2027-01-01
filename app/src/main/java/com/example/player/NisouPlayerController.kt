@@ -113,7 +113,7 @@ internal object Http406VodRecoveryPlanner {
     private val supportedExtensions = listOf("mp4", "mkv", "m4v", "avi", "ts", "m3u8")
 
     fun buildCandidates(url: String): List<Pair<String, String>> {
-        val match = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#]+)\\.([a-z0-9]+)(?=([?#]|$))""")
+        val match = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#]+)\.([a-z0-9]+)(?=([?#]|$))""")
             .find(url) ?: return listOf(url to "VOD")
         val prefix = match.groupValues[1]
         val currentExt = match.groupValues[2].lowercase(Locale.ROOT)
