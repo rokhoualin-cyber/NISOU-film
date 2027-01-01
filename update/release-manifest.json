@@ -1,11 +1,11 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "apkUrl": "https://github.com/rokhoualin-cyber/NISOU-film/releases/download/v1.1.0-b2/nisou4k-1.1.0-b2.apk",
-  "sizeBytes": 27212091,
-  "sha256": "4a7eeb69055e7206623b0f2d8afb0c6cfe9aa3f6338931e100bf82325b890b13",
-  "minSupportedVersionCode": 1,
-  "mandatory": false,
-  "publishedAt": "2027-01-01T13:50:26Z",
-  "releaseNotes": "????? NISOU4K 1.1.0: ???? ????? ?????? ???? ??? GitHub Releases ?? ????? ????? ?????? ???? ?? ??????? ???????? ??????? ?????? ???? ?????????. ??????? ?? ?????? ???????? ??????? ????????."
+    "versionCode":  2,
+    "versionName":  "1.1.0",
+    "apkUrl":  "https://github.com/rokhoualin-cyber/NISOU-film/releases/download/v1.1.0-b2/nisou4k-1.1.0-b2.apk",
+    "sizeBytes":  27212091,
+    "sha256":  "4a7eeb69055e7206623b0f2d8afb0c6cfe9aa3f6338931e100bf82325b890b13",
+    "minSupportedVersionCode":  1,
+    "mandatory":  false,
+    "publishedAt":  "2027-01-01T13:50:26Z",
+    "releaseNotes":  "تحديث NISOU4K 1.1.0 (بناء 2): نظام تحديث تلقائي جديد عبر GitHub Releases مع نافذة تحديث أنيقة تعرض الإصدار الحالي والجديد وسجل التغييرات. تحميل قابل للاستئناف مع نسبة تقدم، تحقق من SHA-256 والتوقيع الرقمي، فتح مثبّت Android الرسمي، واستعادة الجلسة والاشتراكات والبيانات بعد التحديث. تحسينات في الأداء واستقرار المشغّل وإصلاحات متعددة."
 }
