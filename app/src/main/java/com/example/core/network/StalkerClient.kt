@@ -589,12 +589,13 @@ class StalkerClient(private val httpClient: OkHttpClient) {
             val encodedMac = URLEncoder.encode(mac, "UTF-8")
             val cookieKey = "${java.net.URL(url).host.lowercase()}|$mac"
             val portalCookies = sessionCookies[cookieKey]
-            val cookieHeader = buildList {
-                add("mac=$encodedMac")
-                add("stb_lang=en")
-                add("timezone=UTC")
-                portalCookies?.forEach { (name, value) -> add("$name=$value") }
-            }.joinToString("; ")
+            val cookieValues = linkedMapOf(
+                "mac" to encodedMac,
+                "stb_lang" to "en",
+                "timezone" to "UTC"
+            )
+            portalCookies?.forEach { (name, value) -> cookieValues[name] = value }
+            val cookieHeader = cookieValues.entries.joinToString("; ") { (name, value) -> "$name=$value" }
             val reqBuilder = Request.Builder()
                 .url(url)
                 .header("Cookie", cookieHeader)
