@@ -328,7 +328,7 @@ class NisouPlayerController(
     private val settings: UserSettings,
     private val onProgressPersist: (MediaItemUi, positionMs: Long, durationMs: Long) -> Unit,
     private val onDiagnoseAccount: (suspend (MediaItemUi) -> XtreamAccountDiagnostics?)? = null,
-    private val onResolveStreamUrl: (suspend (MediaItemUi) -> String)? = null,
+    private val onResolveStreamUrl: (suspend (MediaItemUi) -> MediaItemUi)? = null,
     private val onPlaybackEnded: (() -> Unit)? = null
 ) {
     private val appContext: Context = context.applicationContext
@@ -901,11 +901,12 @@ class NisouPlayerController(
                     http456AttemptsUsed++
                     delay(Http456RecoveryPlanner.SLOT_RELEASE_DELAY_MS)
                     if (released || currentItem?.id != targetItem.id) return@launch
-                    val freshUrl = runCatching { onResolveStreamUrl.invoke(targetItem) }.getOrNull()
+                    val freshItem = runCatching { onResolveStreamUrl.invoke(targetItem) }.getOrNull()
+                    val freshUrl = freshItem?.streamUrl
                     if (!freshUrl.isNullOrBlank()) {
                         resolvedBaseUrl = freshUrl
                         attemptPlan = buildAttemptPlan(
-                            targetItem,
+                            freshItem,
                             freshUrl,
                             settings.streamFormatPreference,
                             settings.playerUserAgentPreset
@@ -914,7 +915,7 @@ class NisouPlayerController(
                         attemptedPlanIndices.clear()
                         val first = attemptPlan.firstOrNull()
                         if (first != null) {
-                            runCatching { prepareAttempt(targetItem, first, resumePos) }
+                            runCatching { prepareAttempt(freshItem, first, resumePos) }
                                 .onFailure { publishInitFailure(it) }
                             return@launch
                         }
@@ -1090,17 +1091,17 @@ class NisouPlayerController(
         val resolver = onResolveStreamUrl
         if (resolver != null) {
             reconnectJob = scope.launch {
-                val resolved = try {
+                val resolvedItem = try {
                     resolver(item)
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
-                    item.streamUrl
+                    item
                 }
                 if (released || currentItem?.id != item.id) return@launch
-                resolvedBaseUrl = resolved
-                val base = resolved.ifBlank { item.streamUrl }
-                runCatching { startWithPlan(item, base, formatOverride, uaOverride) }
+                resolvedBaseUrl = resolvedItem.streamUrl
+                val base = resolvedItem.streamUrl.ifBlank { item.streamUrl }
+                runCatching { startWithPlan(resolvedItem, base, formatOverride, uaOverride) }
                     .onFailure { publishInitFailure(it) }
             }
         } else {
