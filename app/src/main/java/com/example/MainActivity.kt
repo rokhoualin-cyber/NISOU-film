@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         }
         viewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
         handleReminderIntent(intent)
+        handlePairingIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -66,6 +67,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleReminderIntent(intent)
+        handlePairingIntent(intent)
+    }
+
+    private fun handlePairingIntent(intent: Intent?) {
+        if (intent == null || !::viewModel.isInitialized) return
+        val data = intent.dataString ?: return
+        if (data.startsWith("nisou4k://pair", ignoreCase = true)) {
+            intent.data = null
+            viewModel.openPairingFromLink(data)
+            viewModel.markSplashFinished()
+        }
     }
 
     private fun handleReminderIntent(intent: Intent?) {
