@@ -169,7 +169,7 @@ jobs:
               "sizeBytes": int(os.environ["SIZE_BYTES"]),
               "sha256": os.environ["SHA256"],
               "minSupportedVersionCode": 1,
-              "mandatory": False,
+              "mandatory": True,
               "publishedAt": os.environ["PUBLISHED_AT"],
               "releaseNotes": os.environ["NOTES"]
           }
