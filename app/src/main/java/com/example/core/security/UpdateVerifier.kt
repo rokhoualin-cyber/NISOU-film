@@ -183,7 +183,7 @@ object UpdateVerifier {
                 sha256 = sha256,
                 releaseNotes = bodyNotes,
                 minSupportedVersionCode = 1,
-                mandatory = false,
+                mandatory = true,
                 publishedAtIso = publishedAt
             )
         }
