@@ -104,6 +104,7 @@ data class TvPairingPayload(
             val pin = params["pin"].orEmpty().trim().takeIf { PIN_REGEX.matches(it) } ?: "000000"
             val exp = params["exp"]?.toLongOrNull()?.takeIf { it > 0L }
                 ?: (System.currentTimeMillis() + TvPairingServer.DEFAULT_TTL_MS)
+            if (exp <= System.currentTimeMillis()) return null
             return TvPairingPayload(
                 host = host,
                 port = port,
