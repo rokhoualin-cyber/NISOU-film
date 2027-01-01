@@ -560,8 +560,10 @@ fun BroadcastChannelStrip(
                 AsyncImage(
                     model = item.logoUrl,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp)
                 )
             } else {
                 Icon(Icons.Rounded.LiveTv, null, tint = EmeraldBright, modifier = Modifier.size(26.dp))
