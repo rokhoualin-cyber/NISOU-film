@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-ota-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Build Signed APK & Publish GitHub Release
@@ -50,6 +54,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           missing=()
           for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD; do
             if [ -z "${!name}" ]; then missing+=("$name"); fi
@@ -58,7 +63,7 @@ jobs:
             printf '::error::Missing required GitHub Actions secrets: %s\n' "${missing[*]}"
             exit 1
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > my-upload-key.jks
           test -s my-upload-key.jks
           keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload >/dev/null
           echo "Original expected signing alias 'upload' is present; no replacement key was generated."
@@ -85,12 +90,31 @@ jobs:
             [ -n "$BUILTIN_IPTV_URL_3" ] && printf 'BUILTIN_IPTV_URL_3=%s\n' "$BUILTIN_IPTV_URL_3" || true
           } > .env
 
+      - name: Prepare temporary debug keystore for unit tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run unit & Robolectric tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --stacktrace
+
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew --no-daemon :app:assembleRelease
+        run: ./gradlew --no-daemon :app:assembleRelease --stacktrace
 
       - name: Verify APK signature and calculate release metadata
         id: meta
@@ -104,7 +128,7 @@ jobs:
           SDK_TOOLS="${ANDROID_HOME}/build-tools"
           APKSIGNER="$(find "$SDK_TOOLS" -type f -name apksigner | sort -V | tail -n1)"
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose "$APK_PATH"
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           VERSION_NAME=$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
           VERSION_CODE=$(sed -nE 's/.*versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts | head -n1)
           test -n "$VERSION_NAME" && test -n "$VERSION_CODE"
@@ -138,26 +162,71 @@ jobs:
               json.dump(manifest, f, indent=2, ensure_ascii=False)
               f.write("\n")
           PY
-          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "apk=$APK_NAME" >> "$GITHUB_OUTPUT"
-          echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
-          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          cp update/release-manifest.json /tmp/release-manifest.json
+          {
+            echo "tag=$TAG_NAME"
+            echo "apk=$APK_NAME"
+            echo "apk_url=$APK_URL"
+            echo "size_bytes=$SIZE_BYTES"
+            echo "sha256=$SHA256"
+            echo "notes<<EOF_NOTES"
+            printf '%s\n' "$NOTES"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release with signed APK and manifest
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "NISOU4K ${{ steps.meta.outputs.tag }}"
+          make_latest: "true"
           body: |
             ${{ steps.meta.outputs.notes }}
 
-            SHA-256: \`${{ steps.meta.outputs.sha256 }}\`
+            SHA-256: `${{ steps.meta.outputs.sha256 }}`
+            Size: `${{ steps.meta.outputs.size_bytes }}` bytes
           files: |
             ${{ steps.meta.outputs.apk }}
             update/release-manifest.json
           fail_on_unmatched_files: true
 
-      - name: Clean up signing material
+      - name: Update release-manifest.json on main branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout -- update/release-manifest.json
+          git fetch origin main
+          git checkout -B main origin/main
+          mkdir -p update
+          cp /tmp/release-manifest.json update/release-manifest.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- update/release-manifest.json; then
+            git add update/release-manifest.json
+            git commit -m "Update OTA release manifest for ${{ steps.meta.outputs.tag }} [skip ci]"
+            git push origin main
+          else
+            echo "update/release-manifest.json is already up to date on main."
+          fi
+
+      - name: Verify published APK download URL and SHA-256
+        env:
+          APK_URL: ${{ steps.meta.outputs.apk_url }}
+          EXPECTED_SHA256: ${{ steps.meta.outputs.sha256 }}
+          EXPECTED_SIZE: ${{ steps.meta.outputs.size_bytes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 3 -o /tmp/verify-release.apk "$APK_URL"
+          ACTUAL_SIZE=$(stat -c%s /tmp/verify-release.apk)
+          ACTUAL_SHA256=$(sha256sum /tmp/verify-release.apk | awk '{print $1}')
+          echo "Verified URL: $APK_URL"
+          echo "Size: $ACTUAL_SIZE bytes (expected $EXPECTED_SIZE)"
+          echo "SHA-256: $ACTUAL_SHA256"
+          test "$ACTUAL_SIZE" = "$EXPECTED_SIZE"
+          test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
+
+      - name: Clean up signing material and temp files
         if: always()
         run: |
-          rm -f my-upload-key.jks .env
+          rm -f my-upload-key.jks .env /tmp/verify-release.apk /tmp/release-manifest.json

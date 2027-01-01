@@ -601,4 +601,18 @@ class UpdateSystemRobolectricTest {
             downloader.cleanupOldApks(null)
         }
     }
+
+    @Test
+    fun updateEndpoints_streamingClientDisablesTotalCallTimeout() {
+        val defaultClient = UpdateEndpoints.createUpdateHttpClient()
+        assertEquals(15_000, defaultClient.readTimeoutMillis)
+        assertEquals(33_000, defaultClient.callTimeoutMillis)
+
+        val downloadClient = UpdateEndpoints.createUpdateHttpClient(
+            readTimeoutSec = 45L,
+            callTimeoutSec = 0L
+        )
+        assertEquals(45_000, downloadClient.readTimeoutMillis)
+        assertEquals(0, downloadClient.callTimeoutMillis)
+    }
 }

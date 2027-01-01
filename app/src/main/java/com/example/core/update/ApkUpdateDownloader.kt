@@ -29,7 +29,10 @@ sealed class DownloadOutcome {
  */
 class ApkUpdateDownloader(
     private val context: Context,
-    private val client: OkHttpClient = UpdateEndpoints.createUpdateHttpClient(readTimeoutSec = 45L),
+    private val client: OkHttpClient = UpdateEndpoints.createUpdateHttpClient(
+        readTimeoutSec = 45L,
+        callTimeoutSec = 0L
+    ),
     private val allowLoopbackForTests: Boolean = false
 ) {
     fun updatesDirectory(): File {

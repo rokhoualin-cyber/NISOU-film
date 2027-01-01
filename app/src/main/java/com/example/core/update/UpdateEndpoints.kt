@@ -76,13 +76,14 @@ object UpdateEndpoints {
     fun createUpdateHttpClient(
         connectTimeoutSec: Long = 8L,
         readTimeoutSec: Long = 15L,
+        callTimeoutSec: Long = connectTimeoutSec + readTimeoutSec + 10L,
         allowLoopbackForTests: Boolean = false
     ): OkHttpClient {
         return OkHttpClient.Builder()
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
             .writeTimeout(connectTimeoutSec, TimeUnit.SECONDS)
-            .callTimeout(connectTimeoutSec + readTimeoutSec + 10L, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutSec.coerceAtLeast(0L), TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .addInterceptor { chain ->
