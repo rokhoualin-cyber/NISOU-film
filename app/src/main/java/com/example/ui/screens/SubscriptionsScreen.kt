@@ -58,6 +58,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,6 +124,8 @@ private data class ProtocolCardSpec(
 @Composable
 fun SubscriptionsScreen(
     subscriptions: List<SubscriptionSummary>,
+    initialTvPairingJson: String? = null,
+    onPairingLinkConsumed: () -> Unit = {},
     isVerifying: Boolean,
     lastVerification: VerificationStepResult?,
     dnsDiagnosticsBySub: Map<Long, Pair<DnsDiagnosticResult, DnsDiagnosticResult?>> = emptyMap(),
@@ -150,6 +153,15 @@ fun SubscriptionsScreen(
     var deleteConfirmSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var exportQrSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var showImportQr by remember { mutableStateOf(false) }
+    var pairingJsonForDialog by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialTvPairingJson) {
+        if (initialTvPairingJson != null) {
+            pairingJsonForDialog = initialTvPairingJson
+            showImportQr = true
+            onPairingLinkConsumed()
+        }
+    }
 
     val qrTileSubtitle = stringResource(R.string.qr_pair_tile_subtitle)
     val protocolTiles = remember(qrTileSubtitle) {
@@ -469,6 +481,7 @@ fun SubscriptionsScreen(
 
     if (showImportQr) {
         QrPairingDialog(
+            initialTvPairingJson = pairingJsonForDialog,
             onImported = { payload ->
                 showImportQr = false
                 onSaveAndVerify(

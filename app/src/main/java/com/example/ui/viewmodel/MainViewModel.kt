@@ -43,6 +43,7 @@ import com.example.core.model.UserSettings
 import com.example.core.model.VerificationStepResult
 import com.example.core.model.VoiceCommandAction
 import com.example.core.network.NisouHttpClient
+import com.example.core.network.TvPairingPayload
 import com.example.core.network.SeriesInfoResult
 import com.example.core.vault.VaultApiResult
 import com.example.core.vault.VaultSubscriptionItem
@@ -87,6 +88,19 @@ class MainViewModel(
     val activeSubscription: StateFlow<SubscriptionSummary?> =
         container.subscriptionRepository.activeSubscription
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _pendingTvPairingJson = MutableStateFlow<String?>(null)
+    val pendingTvPairingJson: StateFlow<String?> = _pendingTvPairingJson.asStateFlow()
+
+    fun openPairingFromLink(raw: String) {
+        val payload = TvPairingPayload.parse(raw) ?: return
+        _pendingTvPairingJson.value = payload.toJson()
+        navigateTo(AppSection.SUBSCRIPTIONS)
+    }
+
+    fun consumePairingLink() {
+        _pendingTvPairingJson.value = null
+    }
 
     private val _currentSection = MutableStateFlow(AppSection.HOME)
     val currentSection: StateFlow<AppSection> = _currentSection.asStateFlow()
