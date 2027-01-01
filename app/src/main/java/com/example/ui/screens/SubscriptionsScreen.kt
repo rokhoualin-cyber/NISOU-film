@@ -152,9 +152,11 @@ fun SubscriptionsScreen(
     var deleteConfirmSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var exportQrSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var showImportQr by remember { mutableStateOf(false) }
+    var pairingJsonForDialog by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(initialTvPairingJson) {
         if (initialTvPairingJson != null) {
+            pairingJsonForDialog = initialTvPairingJson
             showImportQr = true
             onPairingLinkConsumed()
         }
@@ -478,7 +480,7 @@ fun SubscriptionsScreen(
 
     if (showImportQr) {
         QrPairingDialog(
-            initialTvPairingJson = initialTvPairingJson,
+            initialTvPairingJson = pairingJsonForDialog,
             onImported = { payload ->
                 showImportQr = false
                 onSaveAndVerify(
