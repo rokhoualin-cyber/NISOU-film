@@ -746,7 +746,7 @@ fun MediaTileCard(
                 AsyncImage(
                     model = item.logoUrl,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (isLive) ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
