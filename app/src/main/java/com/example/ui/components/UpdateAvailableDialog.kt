@@ -85,7 +85,8 @@ fun UpdateAvailableDialog(
     onUpdateNow: () -> Unit,
     onInstall: () -> Unit,
     onRetry: () -> Unit,
-    onLater: () -> Unit
+    onLater: () -> Unit,
+    mandatory: Boolean = true
 ) {
     if (!state.showUpdateDialog || state.stage == UpdateStage.UP_TO_DATE || state.stage == UpdateStage.IDLE) {
         return
@@ -117,8 +118,12 @@ fun UpdateAvailableDialog(
     }
 
     Dialog(
-        onDismissRequest = { onLater() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = { if (!mandatory) onLater() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !mandatory,
+            dismissOnClickOutside = !mandatory
+        )
     ) {
         Surface(
             color = Color.Transparent,
@@ -342,73 +347,7 @@ fun UpdateAvailableDialog(
                         val browserUrl = state.pendingManifest?.apkUrl
                             ?.takeIf { UpdateEndpoints.isTrustedUrl(it) }
                             ?: UpdateEndpoints.OFFICIAL_RELEASES_WEB_URL
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(browserUrl))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }
-                            },
-                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .tvFocusRing(RoundedCornerShape(999.dp))
-                                .testTag("update_dialog_open_browser_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = null,
-                                tint = GoldBright,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.update_action_open_browser),
-                                color = GoldBright,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // Installer honesty note (respects Android system confirmation & signature verification)
-                Text(
-                    text = stringResource(R.string.update_installer_honesty_note),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SilverBright.copy(alpha = 0.65f)
-                )
-
-                // Action buttons (TV D-pad & touch friendly >= 48dp height)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onLater,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, SilverHairline),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .tvFocusRing(RoundedCornerShape(999.dp))
-                            .testTag("update_dialog_later_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.update_action_later),
-                            color = SilverBright,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    when {
+                        when {
                         isReady -> Button(
                             onClick = onInstall,
                             colors = ButtonDefaults.buttonColors(containerColor = StatusConnected, contentColor = ObsidianVoid),
