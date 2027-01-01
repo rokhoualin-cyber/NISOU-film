@@ -1,6 +1,7 @@
 package com.example.player
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -107,28 +108,132 @@ internal data class StreamAttemptSpec(
 )
 
 
-/** Bounded, Xtream-VOD-only URL variants for panels that reject selected movie containers. */
+/**
+ * Bounded, Xtream-VOD-only URL variants for panels that reject a movie's container extension
+ * (typically with HTTP 406 / "Not Acceptable").
+ *
+ * The movie identity (`/movie/<user>/<pass>/<id>`) and any query/fragment are kept intact;
+ * only the container extension changes. Live channels and series URLs are never rewritten.
+ */
 internal object Http406VodRecoveryPlanner {
     const val MAX_FALLBACK_ATTEMPTS = 3
-    private val supportedExtensions = listOf("mp4", "mkv", "m4v", "avi", "ts", "m3u8")
+
+    /** Priority order used for alternative movie containers. */
+    private val supportedExtensions = listOf("mp4", "mkv", "m3u8", "ts", "m4v", "avi")
+    private val movieWithExtension = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#]+)\.([a-z0-9]+)(?=([?#]|$))""")
+    private val movieWithoutExtension = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#.]+)(?=([?#]|$))""")
 
     fun buildCandidates(url: String): List<Pair<String, String>> {
-        val match = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#]+)\.([a-z0-9]+)(?=([?#]|$))""")
-            .find(url) ?: return listOf(url to "VOD")
-        val prefix = match.groupValues[1]
-        val currentExt = match.groupValues[2].lowercase(Locale.ROOT)
-        val suffixStart = match.range.last + 1
-        val suffix = url.substring(suffixStart)
-        val extensions = (listOf(currentExt) + supportedExtensions).distinct().take(4)
-        return extensions.map { ext ->
-            "$prefix.$ext$suffix" to "VOD · .$ext"
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val withExt = movieWithExtension.find(trimmed)
+        if (withExt != null) {
+            val prefix = withExt.groupValues[1]
+            val currentExt = withExt.groupValues[2].lowercase(Locale.ROOT)
+            val suffix = trimmed.substring(withExt.range.last + 1)
+            val alternatives = supportedExtensions
+                .asSequence()
+                .filter { it != currentExt }
+                .take(MAX_FALLBACK_ATTEMPTS)
+                .map { ext -> "$prefix.$ext$suffix" to "VOD · .$ext" }
+                .toList()
+            return listOf(trimmed to "VOD · .$currentExt") + alternatives
         }
+
+        val withoutExt = movieWithoutExtension.find(trimmed)
+        if (withoutExt != null) {
+            val prefix = withoutExt.groupValues[1]
+            val suffix = trimmed.substring(withoutExt.range.last + 1)
+            val alternatives = supportedExtensions
+                .asSequence()
+                .take(MAX_FALLBACK_ATTEMPTS)
+                .map { ext -> "$prefix.$ext$suffix" to "VOD · .$ext" }
+                .toList()
+            return listOf(trimmed to "VOD") + alternatives
+        }
+
+        // Not an Xtream movie URL (live, series, arbitrary VOD/Stalker URL): never rewrite it.
+        return listOf(trimmed to "VOD")
     }
 
     fun nextAttemptIndex(
         plan: List<StreamAttemptSpec>,
         attemptedIndices: Set<Int>
-    ): Int? = plan.indices.firstOrNull { it !in attemptedIndices }
+    ): Int? {
+        if (plan.isEmpty()) return null
+        // Count total attempts (initial + fallbacks), not just failed fallback counters.
+        if (attemptedIndices.size > MAX_FALLBACK_ATTEMPTS) return null
+        return plan.indices.firstOrNull { it !in attemptedIndices }
+    }
+}
+
+/** Persisted recovery method for one Xtream movie so future plays start with the working recipe. */
+internal data class CachedVodRecovery(
+    val url: String,
+    val userAgent: String? = null,
+    val transport: String? = null
+)
+
+/**
+ * Stores the exact successful movie recipe (URL + User-Agent + transport) in app-private
+ * SharedPreferences. The URL stays under the original hashed key so previous installations
+ * keep working; the method metadata lives beside it under suffixed keys.
+ */
+internal object VodRecoveryCache {
+    const val PREFS_NAME = "vod_recovery_cache"
+    private const val KEY_UA_SUFFIX = ".ua"
+    private const val KEY_TRANSPORT_SUFFIX = ".transport"
+
+    fun keyFor(streamUrl: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(streamUrl.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    fun read(prefs: SharedPreferences, streamUrl: String): CachedVodRecovery? {
+        val key = keyFor(streamUrl)
+        val url = runCatching { prefs.getString(key, null) }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val ua = runCatching { prefs.getString(key + KEY_UA_SUFFIX, null) }.getOrNull()
+        val transport = runCatching { prefs.getString(key + KEY_TRANSPORT_SUFFIX, null) }.getOrNull()
+        return CachedVodRecovery(url = url, userAgent = ua, transport = transport)
+    }
+
+    fun write(prefs: SharedPreferences, streamUrl: String, spec: StreamAttemptSpec) {
+        val key = keyFor(streamUrl)
+        runCatching {
+            prefs.edit()
+                .putString(key, spec.url)
+                .putString(key + KEY_UA_SUFFIX, spec.userAgent)
+                .putString(key + KEY_TRANSPORT_SUFFIX, spec.transport.name)
+                .apply()
+        }
+    }
+
+    /**
+     * Moves the remembered working recipe to the front of the plan while keeping every other
+     * bounded fallback available if the panel changes later. Legacy URL-only records still
+     * match by URL; records that include method fields require an exact URL/UA/transport match.
+     */
+    fun reorder(
+        plan: List<StreamAttemptSpec>,
+        cached: CachedVodRecovery?
+    ): List<StreamAttemptSpec> {
+        if (cached == null || plan.isEmpty()) return plan
+        val hasMethod = cached.userAgent != null || cached.transport != null
+        val savedIndex = if (hasMethod) {
+            plan.indexOfFirst { spec ->
+                spec.url == cached.url &&
+                    (cached.userAgent == null || spec.userAgent == cached.userAgent) &&
+                    (cached.transport == null || spec.transport.name == cached.transport)
+            }
+        } else {
+            plan.indexOfFirst { it.url == cached.url }
+        }
+        if (savedIndex <= 0) return plan
+        return listOf(plan[savedIndex]) + plan.filterIndexed { index, _ -> index != savedIndex }
+    }
 }
 
 /**
@@ -397,8 +502,9 @@ class NisouPlayerController(
                 Player.STATE_READY -> {
                     reconnectAttempts = 0
                     diagJob?.cancel()
-                    if (currentItem?.mediaType == MediaType.MOVIE && attemptIndex > 0) {
-                        cacheSuccessfulVodAttempt(currentItem!!, attemptIndex)
+                    val readyItem = currentItem
+                    if (readyItem != null && readyItem.mediaType == MediaType.MOVIE && attemptIndex > 0) {
+                        cacheSuccessfulVodAttempt(readyItem, attemptIndex)
                     }
                     _playbackState.value = PlaybackUiState.Ready(exoPlayer.isPlaying)
                     _durationMs.value = exoPlayer.duration.coerceAtLeast(0L)
@@ -657,8 +763,47 @@ class NisouPlayerController(
         val isFatalAuthOrTls = isDnsFailure || mapped is IptvError.TlsError ||
             mapped is IptvError.Unauthorized || mapped is IptvError.ConnectionRefused
 
-        // 1) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
+        // 1) Bounded recovery for HTTP 406 on Xtream movies only. Must run before the generic
+        // compatibility fallback, otherwise generic index++ consumes every planned variant
+        // (including unchanged-extension / unchanged-UA entries) and the dedicated planner never runs.
+        // The first real playback request is the preflight: HEAD is intentionally avoided because
+        // many IPTV panels reject HEAD even when GET works. Live channels and series keep their
+        // existing generic behavior untouched.
+        val isMovie406 = httpCode == 406 && currentItem?.mediaType == MediaType.MOVIE
+        if (!isFatalAuthOrTls &&
+            isMovie406 &&
+            http406AttemptsUsed < Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS
+        ) {
+            val targetItem = currentItem ?: return
+            val nextIdx = Http406VodRecoveryPlanner.nextAttemptIndex(attemptPlan, attemptedPlanIndices)
+            if (nextIdx != null) {
+                http406AttemptsUsed++
+                attemptIndex = nextIdx
+                attemptedPlanIndices.add(nextIdx)
+                val nextSpec = attemptPlan[nextIdx]
+                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                _playbackState.value = PlaybackUiState.Reconnecting(
+                    attempt = http406AttemptsUsed,
+                    maxAttempts = Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS,
+                    detailLabel = "HTTP 406 · ${nextSpec.label}"
+                )
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    runCatching { exoPlayer.stop() }
+                    evictAllSockets()
+                    delay(450L)
+                    if (!released && currentItem?.id == targetItem.id) {
+                        runCatching { prepareAttempt(targetItem, nextSpec, resumePos) }
+                            .onFailure { publishInitFailure(it) }
+                    }
+                }
+                return
+            }
+        }
+
+        // 2) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
         val canSwitchPlan = !isFatalAuthOrTls &&
+            !isMovie406 &&
             attemptIndex + 1 < attemptPlan.size &&
             (
                 (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
@@ -692,41 +837,7 @@ class NisouPlayerController(
             return
         }
 
-        // 1a) Bounded recovery for HTTP 406 on Xtream VOD only. Do not alter live or series playback.
-        // The first real playback request is the preflight: HEAD is intentionally avoided because
-        // many IPTV panels reject HEAD even when GET works.
-        if (!isFatalAuthOrTls &&
-            httpCode == 406 &&
-            currentItem?.mediaType == MediaType.MOVIE &&
-            http406AttemptsUsed < Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS
-        ) {
-            val targetItem = currentItem ?: return
-            val nextIdx = Http406VodRecoveryPlanner.nextAttemptIndex(attemptPlan, attemptedPlanIndices)
-            if (nextIdx != null) {
-                http406AttemptsUsed++
-                attemptIndex = nextIdx
-                val nextSpec = attemptPlan[nextIdx]
-                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                _playbackState.value = PlaybackUiState.Reconnecting(
-                    attempt = http406AttemptsUsed,
-                    maxAttempts = Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS,
-                    detailLabel = "HTTP 406 · ${nextSpec.label}"
-                )
-                reconnectJob?.cancel()
-                reconnectJob = scope.launch {
-                    runCatching { exoPlayer.stop() }
-                    evictAllSockets()
-                    delay(450L)
-                    if (!released && currentItem?.id == targetItem.id) {
-                        runCatching { prepareAttempt(targetItem, nextSpec, resumePos) }
-                            .onFailure { publishInitFailure(it) }
-                    }
-                }
-                return
-            }
-        }
-
-        // 1b) Bounded, diagnostic-aware compatibility recovery for HTTP 456 / 458:
+        // 3) Bounded, diagnostic-aware compatibility recovery for HTTP 456 / 458:
         // Many XUI/Xtream panels return 456 purely for container mismatch (.m3u8 vs .ts),
         // rejected User-Agent, or expired Stalker create_link token.
         // We check player_api.php FIRST and stop immediately if the account is blocked or full.
@@ -1113,28 +1224,26 @@ class NisouPlayerController(
 
         val uniquePlan = plan.distinctBy { "${it.transport}|${it.userAgent}|${it.url}" }
         if (item.mediaType == MediaType.MOVIE) {
-            val savedUrl = runCatching {
-                appContext.getSharedPreferences("vod_recovery_cache", Context.MODE_PRIVATE)
-                    .getString(vodRecoveryCacheKey(item), null)
+            val cached = runCatching {
+                VodRecoveryCache.read(
+                    appContext.getSharedPreferences(VodRecoveryCache.PREFS_NAME, Context.MODE_PRIVATE),
+                    item.streamUrl
+                )
             }.getOrNull()
-            val savedIndex = uniquePlan.indexOfFirst { it.url == savedUrl }
-            if (savedIndex > 0) {
-                return listOf(uniquePlan[savedIndex]) + uniquePlan.filterIndexed { index, _ -> index != savedIndex }
-            }
+            return VodRecoveryCache.reorder(uniquePlan, cached)
         }
         return uniquePlan
     }
 
-    private fun vodRecoveryCacheKey(item: MediaItemUi): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(item.streamUrl.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
     private fun cacheSuccessfulVodAttempt(item: MediaItemUi, successfulIndex: Int) {
+        if (item.mediaType != MediaType.MOVIE) return
         runCatching {
-            val successfulUrl = attemptPlan.getOrNull(successfulIndex)?.url ?: return
-            appContext.getSharedPreferences("vod_recovery_cache", Context.MODE_PRIVATE)
-                .edit().putString(vodRecoveryCacheKey(item), successfulUrl).apply()
+            val successfulSpec = attemptPlan.getOrNull(successfulIndex) ?: return
+            VodRecoveryCache.write(
+                appContext.getSharedPreferences(VodRecoveryCache.PREFS_NAME, Context.MODE_PRIVATE),
+                item.streamUrl,
+                successfulSpec
+            )
         }
     }
 
