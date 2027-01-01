@@ -120,8 +120,16 @@ internal object Http406VodRecoveryPlanner {
 
     /** Priority order used for alternative movie containers. */
     private val supportedExtensions = listOf("mp4", "mkv", "m3u8", "ts", "m4v", "avi")
-    private val movieWithExtension = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#]+)\.([a-z0-9]+)(?=([?#]|$))""")
-    private val movieWithoutExtension = Regex("""(?i)(/movie/[^/?#]+/[^/?#]+/[^/?#.]+)(?=([?#]|$))""")
+    // Anchored at the URL authority so a random path that merely contains "/movie/"
+    // (e.g. a CDN asset path) is never rewritten. An optional reverse-proxy base path
+    // before /movie/ is preserved intact, and the URL must end with the canonical
+    // Xtream movie shape: /movie/<username>/<password>/<movieId>.<ext>.
+    private val movieWithExtension = Regex(
+        """(?i)^(https?://[^/?#]+)((?:/[^/?#]+)*/movie/[^/?#]+/[^/?#]+/[^/?#]+)\.([a-z0-9]+)(?=([?#]|$))"""
+    )
+    private val movieWithoutExtension = Regex(
+        """(?i)^(https?://[^/?#]+)((?:/[^/?#]+)*/movie/[^/?#]+/[^/?#]+/[^/?#.]+)(?=([?#]|$))"""
+    )
 
     fun buildCandidates(url: String): List<Pair<String, String>> {
         val trimmed = url.trim()
@@ -129,26 +137,28 @@ internal object Http406VodRecoveryPlanner {
 
         val withExt = movieWithExtension.find(trimmed)
         if (withExt != null) {
-            val prefix = withExt.groupValues[1]
-            val currentExt = withExt.groupValues[2].lowercase(Locale.ROOT)
+            val base = withExt.groupValues[1]
+            val movie = withExt.groupValues[2]
+            val currentExt = withExt.groupValues[3].lowercase(Locale.ROOT)
             val suffix = trimmed.substring(withExt.range.last + 1)
             val alternatives = supportedExtensions
                 .asSequence()
                 .filter { it != currentExt }
                 .take(MAX_FALLBACK_ATTEMPTS)
-                .map { ext -> "$prefix.$ext$suffix" to "VOD · .$ext" }
+                .map { ext -> "$base$movie.$ext$suffix" to "VOD · .$ext" }
                 .toList()
             return listOf(trimmed to "VOD · .$currentExt") + alternatives
         }
 
         val withoutExt = movieWithoutExtension.find(trimmed)
         if (withoutExt != null) {
-            val prefix = withoutExt.groupValues[1]
+            val base = withoutExt.groupValues[1]
+            val movie = withoutExt.groupValues[2]
             val suffix = trimmed.substring(withoutExt.range.last + 1)
             val alternatives = supportedExtensions
                 .asSequence()
                 .take(MAX_FALLBACK_ATTEMPTS)
-                .map { ext -> "$prefix.$ext$suffix" to "VOD · .$ext" }
+                .map { ext -> "$base$movie.$ext$suffix" to "VOD · .$ext" }
                 .toList()
             return listOf(trimmed to "VOD") + alternatives
         }

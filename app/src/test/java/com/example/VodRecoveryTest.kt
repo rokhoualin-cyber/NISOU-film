@@ -35,7 +35,7 @@ class VodRecoveryTest {
         assertEquals(candidates.size, extensions.distinct().size)
         assertTrue("mp4" == extensions.first())
         candidates.forEach { (url, _) ->
-            assertTrue(url.contains("/movie/alice/secret/123."))
+            assertTrue(url.startsWith("http://panel.test:8080/movie/alice/secret/123."))
             assertTrue(url.endsWith("?token=abc&x=1#top"))
         }
     }
@@ -51,11 +51,31 @@ class VodRecoveryTest {
     }
 
     @Test
+    fun buildCandidates_preservesReverseProxyBasePathAndRejectsNonMovieShapes() {
+        val prefixed = "https://panel.test/iptv/movie/alice/secret/123.mkv"
+        val candidates = Http406VodRecoveryPlanner.buildCandidates(prefixed)
+        assertEquals(1 + Http406VodRecoveryPlanner.MAX_FALLBACK_ATTEMPTS, candidates.size)
+        assertEquals(prefixed, candidates.first().first)
+        assertTrue(candidates.drop(1).all {
+            it.first.startsWith("https://panel.test/iptv/movie/alice/secret/123.") && it.first != prefixed
+        })
+
+        listOf(
+            "https://cdn.example.org/movie/alice/secret/123/segment.mp4",
+            "https://cdn.example.org/play/movie/token/123.mp4",
+            "https://cdn.example.org/play/movie/.mp4"
+        ).forEach { url ->
+            val result = Http406VodRecoveryPlanner.buildCandidates(url)
+            assertEquals(listOf(url to "VOD"), result)
+        }
+    }
+
+    @Test
     fun buildCandidates_neverRewritesLiveSeriesOrStalkerUrls() {
         val untouched = listOf(
             "http://panel.test:8080/live/alice/secret/123.ts",
             "http://panel.test:8080/series/alice/secret/123.mp4",
-            "http://panel.test:8080/play/movie/alice/secret/123.mp4",
+            "http://panel.test:8080/live/alice/secret/123.m3u8",
             "https://cdn.example.org/channel/master.m3u8",
             "http://portal.test/portal.php?type=itv&cmd=create_link"
         )
