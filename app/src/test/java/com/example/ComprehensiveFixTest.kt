@@ -123,6 +123,12 @@ class ComprehensiveFixTest {
             assertEquals(6, payload.pin.length)
             assertTrue(payload.pin.all { it.isDigit() })
             assertNotNull(TvPairingPayload.parse(json, allowLoopback = true))
+            val webUrl = payload.toWebPairUrl()
+            assertTrue(webUrl.contains("exp=${payload.expiresAtEpochMs}"))
+            assertEquals(
+                payload.expiresAtEpochMs,
+                TvPairingPayload.parse(webUrl, allowLoopback = true)?.expiresAtEpochMs
+            )
             // Production parse rejects loopback
             assertNull(TvPairingPayload.parse(json, allowLoopback = false))
         } finally {
