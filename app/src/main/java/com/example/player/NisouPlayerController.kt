@@ -130,8 +130,8 @@ internal fun isAudioTrackPlaybackFailure(
  * Single-owner Media3/ExoPlayer controller for one playback session.
  *
  * - Every live channel / VOD attempt uses a bounded fallback plan (HLS/TS, User-Agent, transport).
- * - Rejected streams (HTTP 456/458/403/512) never crash or loop forever: the error is reported
- *   safely to the UI with Retry/Back actions.
+ * - Provider refusals (HTTP 456/458/403/512) never trigger format/UA/transport rotation:
+ *   they are reported safely to the UI without automatic retry loops.
  * - Releasing is idempotent and closes pooled sockets so panels with max_connections=1 free the slot.
  */
 @OptIn(UnstableApi::class)
@@ -575,24 +575,15 @@ class NisouPlayerController(
         val isFatalAuthOrTls = isDnsFailure || mapped is IptvError.TlsError ||
             mapped is IptvError.Unauthorized || mapped is IptvError.ConnectionRefused
 
-        // 1) Switch compatibility mode (OkHttp -> Alt Format -> Native HttpURLConnection -> Root Xtream URL)
-        // A 456/458 is a provider rejection, so do not rotate User-Agent or HTTP transport.
-        // One bounded exception is safe: if the very next candidate is a different container
-        // URL but uses the exact same transport and User-Agent, try that alternate format once
-        // (e.g. HLS -> TS when the panel advertises both). Never continue after that one probe.
-        val nextSpecForRejectedStream = attemptPlan.getOrNull(attemptIndex + 1)
-        val oneShotContainerFallbackFor456 = (httpCode == 456 || httpCode == 458) &&
-            attemptIndex == 0 &&
-            nextSpecForRejectedStream != null &&
-            activeSpec?.url != nextSpecForRejectedStream.url &&
-            activeSpec?.transport == nextSpecForRejectedStream.transport &&
-            activeSpec?.userAgent == nextSpecForRejectedStream.userAgent
-
+        // 1) Switch compatibility mode only for player/format failures.
+        // HTTP 456/458 are provider-defined refusals (often quota/session limits):
+        // do not issue another URL/format request after the provider has rejected this stream.
+        val isProviderQuotaOrSessionRefusal = httpCode == 456 || httpCode == 458
         val canSwitchPlan = !isFatalAuthOrTls &&
+            !isProviderQuotaOrSessionRefusal &&
             attemptIndex + 1 < attemptPlan.size &&
             (
-                oneShotContainerFallbackFor456 ||
-                    (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
+                (mapped != null && IptvErrorMapper.shouldTryPlayerFallback(mapped)) ||
                     (httpCode == 404 && attemptPlan[attemptIndex + 1].url != activeSpec?.url) ||
                     (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) ||
                     (error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
