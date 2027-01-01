@@ -199,8 +199,9 @@ fun HomeScreen(
             ) {
                 Crossfade(targetState = activeSlide, animationSpec = tween(500), label = "hero_bg") { slide ->
                     val previewPainter = if (LocalInspectionMode.current) painterResource(slide.backdropRes) else null
-                    val model: Any = slide.item?.logoUrl?.takeIf { it.isNotBlank() }
-                        ?: slide.backdropRes
+                    // Keep the cinematic backdrop as the hero background.
+                    // A channel/movie logo is not a backdrop and becomes visibly enlarged/blurred here.
+                    val model: Any = slide.backdropRes
                     AsyncImage(
                         model = model,
                         contentDescription = "NISOU4K Featured Backdrop",
