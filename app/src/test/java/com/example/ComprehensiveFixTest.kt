@@ -92,6 +92,32 @@ class ComprehensiveFixTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun tvPairing_doesNotAcknowledgeWhenTvSaveFails() {
+        val server = TvPairingServer(allowLoopbackForTest = true) { false }
+        try {
+            val pairing = server.start().getOrThrow()
+            val raw = QrTransferCodec.encodePayload(
+                name = "Save failure test",
+                type = ProtocolType.M3U,
+                serverUrl = "https://provider.example.com/list.m3u",
+                username = "",
+                password = "",
+                macAddress = ""
+            )
+            val result = PhonePairingClient.sendSubscription(
+                pairing = pairing,
+                rawSubscriptionPayload = raw,
+                allowLoopbackForTest = true
+            )
+            assertTrue("TV save failure must not be reported as success: $result",
+                result is PhonePairSendResult.NetworkError)
+            assertTrue((result as PhonePairSendResult.NetworkError).detail.contains("500"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun tvPairing_qrPayloadContainsNoSubscriptionCredentials() {
         val server = TvPairingServer(allowLoopbackForTest = true)
         try {
@@ -123,6 +149,7 @@ class ComprehensiveFixTest {
         val server = TvPairingServer(allowLoopbackForTest = true) { sub ->
             received.set(sub)
             latch.countDown()
+            true
         }
         try {
             val pairing = server.start().getOrThrow()

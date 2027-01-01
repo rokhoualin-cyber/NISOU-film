@@ -15,6 +15,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.URL
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -37,6 +40,8 @@ data class TvPairingPayload(
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtEpochMs
 
+    fun toPhoneLaunchUri(): String = "nisou4k://pair?data=${URLEncoder.encode(toJson(), "UTF-8")}"
+
     fun toJson(): String = JSONObject().apply {
         put("app", PAIRING_APP_ID)
         put("v", PAIRING_VERSION)
@@ -54,6 +59,16 @@ data class TvPairingPayload(
         private val PIN_REGEX = Regex("^\\d{6}$")
 
         fun parse(raw: String, allowLoopback: Boolean = false): TvPairingPayload? {
+            val input = raw.trim()
+            if (input.startsWith("nisou4k://pair", ignoreCase = true)) {
+                val encoded = runCatching {
+                    URI(input).rawQuery.orEmpty().split("&")
+                        .firstOrNull { it.startsWith("data=") }
+                        ?.substringAfter("data=")
+                        ?.let { URLDecoder.decode(it, "UTF-8") }
+                }.getOrNull() ?: return null
+                return parse(encoded, allowLoopback)
+            }
             val trimmed = raw
                 .replace(Regex("[\u200B-\u200F\u202A-\u202E\uFEFF]"), "")
                 .trim()
@@ -67,7 +82,7 @@ data class TvPairingPayload(
             val pin = obj.optString("pin").trim()
             val exp = obj.optLong("exp", 0L)
             if (host.isBlank() || port !in 1..65535) return null
-            if (!TOKEN_REGEX.matches(token) || !PIN_REGEX.matches(pin) || exp <= 0L) return null
+            if (!TOKEN_REGEX.matches(token) || !PIN_REGEX.matches(pin) || exp <= System.currentTimeMillis()) return null
             val resolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
             if (!isPrivateLanAddress(resolved, allowLoopback = allowLoopback)) return null
             return TvPairingPayload(
@@ -151,7 +166,7 @@ class TvPairingServer(
     private val ttlMs: Long = DEFAULT_TTL_MS,
     private val allowLoopbackForTest: Boolean = false,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val onSubscriptionReceived: ((ImportedSubscriptionPayload) -> Unit)? = null
+    private val onSubscriptionReceived: ((ImportedSubscriptionPayload) -> Boolean)? = null
 ) {
     private val secureRandom = SecureRandom()
     private val consumedOrRevoked = AtomicBoolean(false)
@@ -332,6 +347,17 @@ class TvPairingServer(
                     return
                 }
 
+                // Do not tell the phone that transfer succeeded until the TV app has
+                // accepted and persisted the imported subscription.
+                val accepted = runCatching {
+                    onSubscriptionReceived?.invoke(parsed) ?: true
+                }.getOrDefault(false)
+                if (!accepted) {
+                    consumedOrRevoked.set(false)
+                    writeJsonResponse(out, 500, "Import Failed", """{"ok":false,"error":"tv_save_failed"}""")
+                    return
+                }
+
                 val ack = JSONObject().apply {
                     put("ok", true)
                     put("name", parsed.name)
@@ -339,10 +365,9 @@ class TvPairingServer(
                 }.toString()
                 writeJsonResponse(out, 200, "OK", ack)
 
-                Log.i(TAG, "Received paired subscription type=${parsed.type.name}")
+                Log.i(TAG, "Paired subscription accepted by TV type=${parsed.type.name}")
                 runCatching { serverSock.close() }
                 activePayload = null
-                onSubscriptionReceived?.invoke(parsed)
             }
         }
     }

@@ -70,7 +70,7 @@
     <string name="player_previous">Previous</string>
     <string name="player_next">Next</string>
     <string name="player_retry_stream">Retry Stream</string>
-    <string name="player_error_456_hint">The IPTV server rejected this stream (HTTP 456/458). This usually happens when max simultaneous connections are reached, the session is active on another device, or a VPN/IP/format block is active. Both OkHttp and Native HttpURLConnection engines (VLC / Smarters / TiviMate / FFmpeg + HLS / TS / Direct) were tried automatically.</string>
+<string name="player_error_456_hint">The IPTV server rejected this stream (HTTP 456/458). This may be caused by a connection limit, an IP/VPN block, or a provider-side restriction. One alternate HLS/TS stream path is tried when available without changing the User-Agent or transport. If the server rejects it too, confirm access with the provider.</string>
     <string name="player_error_max_conn">Your account reached its maximum simultaneous connections! Close the stream on other devices and wait 1–2 minutes before retrying.</string>
     <string name="player_error_account_blocked">Your IPTV account status reported an issue directly from the provider panel.</string>
     <string name="player_diag_title">Panel &amp; Stream Diagnosis</string>

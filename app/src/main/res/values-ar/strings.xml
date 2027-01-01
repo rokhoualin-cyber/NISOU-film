@@ -70,7 +70,7 @@
     <string name="player_previous">السابق</string>
     <string name="player_next">التالي</string>
     <string name="player_retry_stream">إعادة تشغيل البث</string>
-    <string name="player_error_456_hint">رفض خادم IPTV هذا البث (HTTP 456/458). يحدث هذا عادةً عند بلوغ الحد الأقصى للاتصالات المتزامنة، أو وجود جلسة نشطة/حظر VPN أو IP، أو عدم توافق صيغة البث. تمت تجربة محركي OkHttp وNative HTTP مع أوضاع VLC / Smarters / TiviMate / FFmpeg وHLS / TS / Direct تلقائياً.</string>
+<string name="player_error_456_hint">رفض خادم IPTV هذا البث (HTTP 456/458). قد يكون السبب حدّ الاتصالات أو حظر عنوان IP/VPN أو تقييداً من المزوّد. يجرّب التطبيق مسار HLS/TS بديلاً واحداً عند توفره دون تغيير هوية المشغّل أو وسيلة الاتصال. إذا رفضه الخادم أيضاً، يجب التحقق من صلاحية الوصول لدى المزوّد.</string>
     <string name="player_error_max_conn">حسابك وصل للحد الأقصى للاتصالات المتزامنة! أغلق البث من أي جهاز آخر وانتظر دقيقة إلى دقيقتين ثم أعد المحاولة.</string>
     <string name="player_error_account_blocked">أبلغت لوحة المزوّد مباشرة بوجود مشكلة في حالة حسابك.</string>
     <string name="player_diag_title">تشخيص الخادم والبث</string>

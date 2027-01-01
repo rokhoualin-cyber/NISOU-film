@@ -95,6 +95,7 @@ import com.example.ui.theme.StatusWarning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -120,7 +121,8 @@ private enum class PickTarget {
  */
 @Composable
 fun QrPairingDialog(
-    onImported: (ImportedSubscriptionPayload) -> Unit,
+    initialTvPairingJson: String? = null,
+    onImported: suspend (ImportedSubscriptionPayload) -> Boolean,
     onOpenManualEntry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -134,6 +136,7 @@ fun QrPairingDialog(
         )
     } else {
         PhoneSendPairingDialog(
+            initialTvPairingJson = initialTvPairingJson,
             onSaveLocally = onImported,
             onOpenManualEntry = onOpenManualEntry,
             onDismiss = onDismiss
@@ -143,12 +146,17 @@ fun QrPairingDialog(
 
 private fun isAndroidTvDevice(context: Context): Boolean {
     val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    val reportsTelevisionMode =
+        uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    // Some Google TV / Android TV builds report UI_MODE_TYPE_NORMAL despite being TV devices.
+    // Leanback is the platform feature flag used by the launcher and is a reliable fallback.
+    val supportsLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    return reportsTelevisionMode || supportsLeanback
 }
 
 @Composable
 private fun TvReceivePairingDialog(
-    onSubscriptionReceived: (ImportedSubscriptionPayload) -> Unit,
+    onSubscriptionReceived: suspend (ImportedSubscriptionPayload) -> Boolean,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -161,12 +169,21 @@ private fun TvReceivePairingDialog(
 
     val pairingServer = remember {
         TvPairingServer { payload ->
-            scope.launch(Dispatchers.Main) {
-                receivedName = payload.name
-                onSubscriptionReceived(payload)
-                delay(1600L)
-                onDismiss()
-            }
+            runCatching {
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        val saved = onSubscriptionReceived(payload)
+                        if (saved) {
+                            receivedName = payload.name
+                            scope.launch {
+                                delay(1600L)
+                                onDismiss()
+                            }
+                        }
+                        saved
+                    }
+                }
+            }.getOrDefault(false)
         }
     }
 
@@ -212,7 +229,7 @@ private fun TvReceivePairingDialog(
         }
         value = true to null
         val bmp = withContext(Dispatchers.Default) {
-            QrTransferCodec.generateQrBitmap(current.toJson(), 600)
+            QrTransferCodec.generateQrBitmap(current.toPhoneLaunchUri(), 600)
         }
         value = false to bmp
     }
@@ -445,7 +462,8 @@ private fun TvReceivePairingDialog(
 
 @Composable
 private fun PhoneSendPairingDialog(
-    onSaveLocally: (ImportedSubscriptionPayload) -> Unit,
+    initialTvPairingJson: String?,
+    onSaveLocally: suspend (ImportedSubscriptionPayload) -> Boolean,
     onOpenManualEntry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -470,6 +488,16 @@ private fun PhoneSendPairingDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showManualFallback by remember { mutableStateOf(false) }
     var successMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialTvPairingJson) {
+        val pairing = initialTvPairingJson?.let { TvPairingPayload.parse(it) }
+        if (pairing != null) {
+            tvHostPort = "${pairing.host}:${pairing.port}"
+            tvToken = pairing.token
+            tvPin = pairing.pin
+            errorMsg = null
+        }
+    }
 
     fun applySubscriptionDecoded(raw: String) {
         val parsed = QrTransferCodec.parseTransferString(raw)
@@ -833,8 +861,12 @@ private fun PhoneSendPairingDialog(
                             isSending = false
                             when (result) {
                                 is PhonePairSendResult.Success -> {
-                                    if (saveLocallyToo) onSaveLocally(parsedSub)
-                                    successMsg = context.getString(R.string.qr_pair_phone_sent_ok, result.subscriptionName)
+                                    val localSaved = !saveLocallyToo || onSaveLocally(parsedSub)
+                                    successMsg = if (localSaved) {
+                                        context.getString(R.string.qr_pair_phone_sent_ok, result.subscriptionName)
+                                    } else {
+                                        context.getString(R.string.qr_pair_phone_err_network, "TV received the subscription, but local save failed")
+                                    }
                                 }
                                 PhonePairSendResult.InvalidPayload -> {
                                     errorMsg = context.getString(R.string.qr_pair_phone_unsupported)

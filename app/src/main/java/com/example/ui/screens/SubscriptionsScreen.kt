@@ -57,6 +57,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +83,7 @@ import com.example.core.model.SubscriptionStatus
 import com.example.core.model.SubscriptionSummary
 import com.example.core.model.VerificationStepResult
 import com.example.core.network.NisouHttpClient
+import com.example.core.network.ImportedSubscriptionPayload
 import com.example.core.model.BuiltInSubscription
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.QrExportDialog
@@ -121,6 +123,8 @@ private data class ProtocolCardSpec(
 @Composable
 fun SubscriptionsScreen(
     subscriptions: List<SubscriptionSummary>,
+    initialTvPairingJson: String? = null,
+    onPairingLinkConsumed: () -> Unit = {},
     isVerifying: Boolean,
     lastVerification: VerificationStepResult?,
     dnsDiagnosticsBySub: Map<Long, Pair<DnsDiagnosticResult, DnsDiagnosticResult?>> = emptyMap(),
@@ -135,6 +139,7 @@ fun SubscriptionsScreen(
         mac: String,
         makeActive: Boolean
     ) -> Unit,
+    onImportPairedSubscription: suspend (ImportedSubscriptionPayload) -> Boolean,
     onVerify: (Long) -> Unit,
     onTestDns: (Long) -> Unit = {},
     onActivate: (Long) -> Unit,
@@ -146,6 +151,9 @@ fun SubscriptionsScreen(
     var deleteConfirmSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var exportQrSub by remember { mutableStateOf<SubscriptionSummary?>(null) }
     var showImportQr by remember { mutableStateOf(false) }
+    LaunchedEffect(initialTvPairingJson) {
+        if (!initialTvPairingJson.isNullOrBlank()) showImportQr = true
+    }
 
     val qrTileSubtitle = stringResource(R.string.qr_pair_tile_subtitle)
     val protocolTiles = remember(qrTileSubtitle) {
@@ -374,25 +382,24 @@ fun SubscriptionsScreen(
 
     if (showImportQr) {
         QrPairingDialog(
+            initialTvPairingJson = initialTvPairingJson,
             onImported = { payload ->
-                showImportQr = false
-                onSaveAndVerify(
-                    0L,
-                    payload.name,
-                    payload.type,
-                    payload.serverUrl,
-                    payload.username,
-                    payload.password,
-                    payload.macAddress,
-                    subscriptions.isEmpty()
-                )
+                val saved = onImportPairedSubscription(payload)
+                if (saved) {
+                    showImportQr = false
+                    onPairingLinkConsumed()
+                }
+                saved
             },
             onOpenManualEntry = {
                 editingSub = null
                 presetProtocol = ProtocolType.XTREAM
                 showAddDialog = true
             },
-            onDismiss = { showImportQr = false }
+            onDismiss = {
+                showImportQr = false
+                onPairingLinkConsumed()
+            }
         )
     }
 

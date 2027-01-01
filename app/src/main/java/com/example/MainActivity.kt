@@ -3,6 +3,7 @@ package com.example
 import android.app.PictureInPictureParams
 import android.os.Build
 import android.os.Bundle
+import android.content.Intent
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         viewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
+        handlePairingIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -56,6 +58,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::viewModel.isInitialized) handlePairingIntent(intent)
+    }
+
+    private fun handlePairingIntent(intent: Intent?) {
+        val data = intent?.dataString ?: return
+        if (data.startsWith("nisou4k://pair", ignoreCase = true)) {
+            viewModel.openPairingFromLink(data)
+            intent.data = null
         }
     }
 
