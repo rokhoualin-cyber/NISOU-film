@@ -37,6 +37,8 @@ data class TvPairingPayload(
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtEpochMs
 
+    fun toPhoneLaunchUri(): String = "nisou4k://pair?data=${java.net.URLEncoder.encode(toJson(), "UTF-8")}"
+
     fun toJson(): String = JSONObject().apply {
         put("app", PAIRING_APP_ID)
         put("v", PAIRING_VERSION)
@@ -63,6 +65,15 @@ data class TvPairingPayload(
             val trimmed = raw
                 .replace(Regex("[\u200B-\u200F\u202A-\u202E\uFEFF]"), "")
                 .trim()
+            if (trimmed.startsWith("nisou4k://pair", ignoreCase = true)) {
+                val encoded = runCatching {
+                    java.net.URI(trimmed).rawQuery.orEmpty().split("&")
+                        .firstOrNull { it.startsWith("data=") }
+                        ?.substringAfter("data=")
+                        ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                }.getOrNull() ?: return null
+                return parse(encoded, allowLoopback)
+            }
             if (trimmed.startsWith("http://", ignoreCase = true) ||
                 trimmed.startsWith("https://", ignoreCase = true)
             ) {
