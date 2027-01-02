@@ -1019,7 +1019,7 @@ class NisouPlayerController(
         val safeDetail = runCatching { RedactedLogger.redactText(detail) }
             .getOrDefault("Stream playback failed (${error.errorCodeName}).")
         val shouldDiagnose = !diagnosticsCheckedForLoad &&
-            (httpCode == 456 || httpCode == 458 || httpCode == 403 || httpCode == 512) &&
+            (httpCode == 401 || httpCode == 456 || httpCode == 458 || httpCode == 403 || httpCode == 512) &&
             onDiagnoseAccount != null && currentItem != null
 
         val errState = PlaybackUiState.Error(
