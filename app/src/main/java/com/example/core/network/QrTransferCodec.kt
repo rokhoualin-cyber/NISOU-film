@@ -364,5 +364,5 @@ object QrTransferCodec {
     }
 
     private fun urlDecodeSafe(value: String): String =
-        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+        runCatching { URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
 }

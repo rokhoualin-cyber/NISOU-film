@@ -565,6 +565,14 @@ class NisouCoreUnitTest {
         assertEquals(null, QrTransferCodec.parseTransferString("hello.world"))
         assertEquals(null, QrTransferCodec.parseTransferString("   "))
 
+        // Raw + and percent-encoded %2B in credentials must remain literal plus signs.
+        val plusCredential = QrTransferCodec.parseTransferString(
+            "http://host.test:8080/get.php?username=user+name&password=ab+c%2Bd&type=m3u_plus"
+        )
+        assertNotNull(plusCredential)
+        assertEquals("user+name", plusCredential!!.username)
+        assertEquals("ab+c+d", plusCredential.password)
+
         // Query param aliases (user=/pass=)
         val shortXtream = QrTransferCodec.parseTransferString("http://host.test:8080/get.php?user=u1&pass=p1")
         assertNotNull(shortXtream)
