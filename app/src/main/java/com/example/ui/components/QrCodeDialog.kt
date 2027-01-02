@@ -554,6 +554,9 @@ internal fun QrCameraScannerBox(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val handledOnce = remember { AtomicBoolean(false) }
+    // A CameraX provider future may complete after this composable is dismissed.
+    // Guard its listener so a late callback cannot rebind the camera after disposal.
+    val disposed = remember { AtomicBoolean(false) }
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember {
         PreviewView(context).apply {
@@ -568,8 +571,10 @@ internal fun QrCameraScannerBox(
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
+            if (disposed.get()) return@addListener
             runCatching {
                 val cameraProvider = providerFuture.get()
+                if (disposed.get()) return@addListener
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
@@ -580,13 +585,16 @@ internal fun QrCameraScannerBox(
                     .also { imageAnalysis ->
                         imageAnalysis.setAnalyzer(analyzerExecutor) { imageProxy ->
                             analyzeQrFrame(imageProxy) { decoded ->
-                                if (handledOnce.compareAndSet(false, true)) {
-                                    mainExecutor.execute { onQrDetected(decoded) }
+                                if (!disposed.get() && handledOnce.compareAndSet(false, true)) {
+                                    mainExecutor.execute {
+                                        if (!disposed.get()) onQrDetected(decoded)
+                                    }
                                 }
                             }
                         }
                     }
 
+                if (disposed.get()) return@addListener
                 cameraProvider.unbindAll()
                 val selector = when {
                     cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -596,19 +604,24 @@ internal fun QrCameraScannerBox(
                         return@addListener
                     }
                 }
+                if (disposed.get()) {
+                    runCatching { cameraProvider.unbind(preview, analysis) }
+                    return@addListener
+                }
                 cameraRef = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
             }.onFailure {
-                onCameraError()
+                if (!disposed.get()) onCameraError()
             }
         }, mainExecutor)
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            disposed.set(true)
             runCatching {
                 ProcessCameraProvider.getInstance(context).get().unbindAll()
             }
-            analyzerExecutor.shutdown()
+            analyzerExecutor.shutdownNow()
         }
     }
 
